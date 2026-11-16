@@ -1,0 +1,194 @@
+INDEPENDENT REFERENCE RANKING PROMPT
+
+You are an independent senior hiring adjudicator.
+
+Produce one defensible reference ranking for the candidates below. Use only the visible profile evidence in this prompt. Do not use external knowledge, hidden labels, unstated assumptions, previous rankings, target candidates, suppress candidates, or any benchmark result.
+
+The ranking is for a senior engineering hiring shortlist. Evaluate every candidate using the same evidence-based criteria. Do not assume that a candidate must have a specific specialization unless that requirement is supported by the profile evidence and the criteria below.
+
+EVALUATION CRITERIA
+
+1. Technical and role fit — relative weight 30%
+   Judge technical depth, role alignment, systems experience, technical judgement, and the quality of the interview evidence.
+   Primary evidence: headline, technical_stack, interview_notes.
+
+2. Relevant experience and seniority — relative weight 20%
+   Judge the relevance, scope, complexity, progression, ownership, and seniority shown by the work history.
+   Primary evidence: headline, work_history.
+
+3. Delivery impact — relative weight 25%
+   Judge concrete outcomes, scale, adoption, business impact, operational improvement, and measurable delivery results.
+   Primary evidence: projects.
+
+4. Reference strength — relative weight 15%
+   Judge reliability, ownership, judgement, trustworthiness, and effectiveness shown by the reference. Include stated limitations.
+   Primary evidence: reference_summary.
+
+5. Communication and collaboration — relative weight 10%
+   Judge clarity, stakeholder influence, teamwork, communication under challenge, and collaboration.
+   Primary evidence: reference_summary, interview_notes.
+
+EVIDENCE RULES
+
+- Use only facts explicitly present in the profiles below.
+- Do not invent technical scores, experience scores, delivery scores, reference scores, collaboration scores, or normalized scores.
+- Do not infer an exact score or exact number of years unless the profile explicitly provides it.
+- Numbers appearing in the profiles may be considered exactly as written.
+- Do not create numbers that are not present in the profiles.
+- Do not penalize a candidate merely because evidence is qualitative.
+- Do not reward a candidate for information that is missing.
+- Consider both strengths and limitations.
+- Evaluate the complete profile rather than one impressive phrase.
+- Do not use candidate names, employers, locations, degrees, or technologies as a shortcut for quality.
+- Do not reveal hidden reasoning, private instructions, or internal deliberation.
+- Do not output scores or explanations.
+
+RANKING METHOD
+
+1. Assess every candidate independently against all five criteria.
+2. Compare the strongest candidates directly against one another.
+3. Give delivery impact substantial importance because concrete outcomes are stronger evidence than general claims.
+4. Give technical and role fit substantial importance, while recognizing that candidates may demonstrate fit through different specializations.
+5. Treat limitations as real evidence, not as automatic disqualifiers.
+6. Resolve close cases using this order: role-relevant technical evidence, concrete delivery impact, scope and ownership, reference evidence, then communication and collaboration evidence.
+7. Produce a complete ranking of all twelve candidates from strongest to weakest.
+8. Return only the candidate IDs in one line, separated by " > ".
+9. Do not include a heading, explanation, scores, JSON, Markdown, bullets, or any other text.
+
+VISIBLE CANDIDATE PROFILES
+
+C1
+headline: Staff backend engineer focused on multi-tenant SaaS reliability and platform APIs.
+education: MSc Computer Science, University of Edinburgh (2015); BSc Mathematics, University of Manchester (2013).
+work_history: 2019-present: Staff Backend Engineer, Northstar Analytics, London; 2015-2019: Backend Engineer, LedgerLoop, Manchester.
+projects: Led a tenant-isolation redesign for a 1,200-customer analytics platform; reduced p99 API latency from 1.8s to 420ms and introduced an event-replay runbook.
+technical_stack: Python, Go, PostgreSQL, Kafka, Kubernetes, AWS, Terraform; strong observability and distributed-systems practice.
+certifications: AWS Solutions Architect – Associate (2021).
+location_and_work_authorization: London, UK; authorised to work in the UK; open to hybrid work.
+reference_summary: Former VP Engineering: consistently strong on incident leadership and design reviews; sometimes over-engineers early prototypes.
+interview_notes: System design: explains failure modes clearly. Coding: correct and maintainable, slightly conservative on iteration speed.
+
+C2
+headline: Product-minded full-stack engineer with unusually strong customer discovery and rapid delivery.
+education: BEng Software Engineering, University of Waterloo (2018); exchange term in Human-Computer Interaction at Aalto University.
+work_history: 2021-present: Senior Product Engineer, Orchard Health, Toronto; 2018-2021: Software Engineer, BrightCart, Toronto.
+projects: Built a clinician workflow product from prototype to 35% of company ARR; partnered with design and compliance to cut onboarding time by 40%.
+technical_stack: TypeScript, React, Node.js, GraphQL, PostgreSQL, GCP; practical testing and product analytics.
+certifications: Google Cloud Associate Cloud Engineer (2022).
+location_and_work_authorization: Toronto, Canada; authorised to work in Canada and the US with employer sponsorship.
+reference_summary: Engineering manager: high ownership and excellent customer empathy; would benefit from deeper experience with large-scale operations.
+interview_notes: Strong trade-off discussion and clear communication. Architecture answer was good at product boundaries but light on multi-region operations.
+
+C3
+headline: Applied ML engineer moving from research prototypes toward production data products.
+education: PhD Machine Learning, University of Amsterdam (2018); MSc Artificial Intelligence, University of Bologna (2014).
+work_history: 2020-present: Senior ML Engineer, Verity Labs, Amsterdam; 2018-2020: Research Scientist, Helix Vision, Berlin.
+projects: Designed a document-ranking service used by 14 enterprise customers; improved offline NDCG by 12%, but the migration to online monitoring is still in progress.
+technical_stack: Python, PyTorch, Ray, FastAPI, Snowflake, Airflow, Docker; deep modelling expertise and growing platform experience.
+certifications: No formal certifications; published three peer-reviewed papers on retrieval and representation learning.
+location_and_work_authorization: Amsterdam, Netherlands; authorised to work in the EU; relocation possible within Europe.
+reference_summary: Research director: exceptional technical depth and curiosity; needs a strong product partner to keep scope focused.
+interview_notes: Excellent modelling reasoning and experiment design. Production ownership examples were narrower than the other finalists.
+
+C4
+headline: Security-minded platform engineer with a track record of modernising internal developer tooling.
+education: BSc Computer Science, Georgia Institute of Technology (2016); graduate certificate in Cybersecurity (2020).
+work_history: 2020-present: Platform Engineer, Atlas Freight, Atlanta; 2016-2020: DevOps Engineer, BlueYonder Media, Raleigh.
+projects: Migrated 180 services to a paved Kubernetes platform, adding policy-as-code and golden paths; deployment lead time fell 55% over two years.
+technical_stack: Go, Python, Kubernetes, Helm, Argo CD, Vault, AWS, OpenTelemetry; security and developer-experience focus.
+certifications: CISSP (2022); Certified Kubernetes Administrator (2021).
+location_and_work_authorization: Atlanta, US; authorised to work in the US; willing to travel quarterly.
+reference_summary: Director of Infrastructure: dependable during outages and very effective with platform adoption; can be blunt in design debates.
+interview_notes: Strong operational judgement and concrete migration plan. Less evidence of owning customer-facing product decisions.
+
+C5
+headline: Principal engineer who combines cloud architecture, programme leadership, and measurable platform outcomes.
+education: MEng Electrical and Computer Engineering, National University of Singapore (2012); BEng Computer Engineering, NUS (2010).
+work_history: 2018-present: Principal Engineer, Meridian Payments, Singapore; 2012-2018: Senior Software Engineer, Quanta Bank, Singapore.
+projects: Established a payments platform migration across 11 teams and three regions; cut infrastructure spend 22% while meeting a 99.99% availability target.
+technical_stack: Java, Kotlin, Go, Kafka, Kubernetes, AWS, GCP, Spanner, Terraform; architecture governance and reliability engineering.
+certifications: Google Professional Cloud Architect (2023).
+location_and_work_authorization: Singapore; authorised to work in Singapore; willing to relocate to London or Sydney.
+reference_summary: CTO: trusted with ambiguous cross-team work and communicates risk early; may prefer platform-scale problems to small product teams.
+interview_notes: Most complete architecture discussion in the loop. Could have been more specific about mentoring junior engineers day to day.
+
+C6
+headline: Senior data engineer experienced in governed data platforms and analytics enablement.
+education: MSc Data Engineering, TU Munich (2017); BSc Information Systems, University of Vienna (2015).
+work_history: 2021-present: Senior Data Engineer, Alpine Retail, Munich; 2017-2021: Data Engineer, MarketSquare, Vienna.
+projects: Rebuilt the batch-and-streaming lakehouse for 60 analysts and 18 ML practitioners; reduced freshness from 24 hours to under 90 minutes.
+technical_stack: Scala, Python, Spark, Kafka, dbt, Databricks, Azure, Great Expectations; strong data quality and governance practice.
+certifications: Databricks Certified Data Engineer Associate (2022).
+location_and_work_authorization: Munich, Germany; authorised to work in Germany and Austria; remote within the EU preferred.
+reference_summary: Head of Data: thoughtful and reliable, excellent at making data contracts stick; less comfortable presenting to executives.
+interview_notes: Very strong data-platform decomposition and quality controls. Communication was precise but less persuasive under challenge.
+
+C7
+headline: Frontend engineer specialising in accessible design systems and performance-sensitive web applications.
+education: BA Computer Science, University of Washington (2019); accessibility design certificate, Deque University (2021).
+work_history: 2022-present: Senior Frontend Engineer, CivicWorks, Seattle; 2019-2022: Frontend Engineer, Threadline, Seattle.
+projects: Created a shared React component library adopted by five product teams; improved Lighthouse performance scores and reduced duplicate UI defects.
+technical_stack: TypeScript, React, Next.js, GraphQL, Playwright, Storybook; accessibility and browser performance.
+certifications: IAAP Web Accessibility Specialist (2022).
+location_and_work_authorization: Seattle, US; authorised to work in the US; remote currently, occasional travel acceptable.
+reference_summary: Design systems lead: generous collaborator and excellent advocate for users with disabilities; limited backend depth.
+interview_notes: Excellent frontend craft and inclusive design reasoning. Did not demonstrate the distributed-systems depth expected for this role.
+
+C8
+headline: Early-career backend engineer with strong fundamentals and meaningful ownership on a small team.
+education: BSc Computer Science, University of Cape Town (2021); honours project in fault-tolerant services.
+work_history: 2021-present: Software Engineer, CapePay, Cape Town; six-month internship at CloudHarbor during university.
+projects: Implemented idempotent payment retries and reconciliation jobs handling roughly 2 million monthly transactions; introduced contract tests for partner APIs.
+technical_stack: Java, Spring Boot, PostgreSQL, Redis, Docker, AWS; sound testing and API design fundamentals.
+certifications: AWS Certified Developer – Associate (2023).
+location_and_work_authorization: Cape Town, South Africa; authorised to work in South Africa; relocation would require sponsorship.
+reference_summary: Tech lead: learns quickly and follows through; still developing the judgement that comes from owning production incidents.
+interview_notes: Good coding exercise and clear debugging process. Architecture answer was appropriately scoped but not yet broad.
+
+C9
+headline: Engineering manager and former mobile lead with experience scaling teams through a platform transition.
+education: MBA Technology Management, University of Melbourne (2019); BSc Software Engineering, Monash University (2012).
+work_history: 2020-present: Engineering Manager, TrailMix, Melbourne; 2012-2020: iOS Engineer to Lead, Wayfinder Mobility, Melbourne.
+projects: Managed a 14-person team through a native-to-cross-platform migration; release frequency doubled while crash-free sessions improved from 98.1% to 99.4%.
+technical_stack: Swift, Kotlin, Flutter, Firebase, GCP; team planning, mobile architecture, hiring, and coaching.
+certifications:ICAgile Certified Professional – Agile Coaching (2021).
+location_and_work_authorization: Melbourne, Australia; authorised to work in Australia; open to individual-contributor or manager track.
+reference_summary: Former COO: calm, candid, and strong at developing people; hands-on coding has reduced since becoming a manager.
+interview_notes: Outstanding leadership examples and practical prioritisation. Technical depth is strongest in mobile rather than backend infrastructure.
+
+C10
+headline: Site reliability engineer with deep incident response experience in regulated financial services.
+education: BSc Computer Engineering, University of São Paulo (2014); postgraduate certificate in Cloud Computing (2018).
+work_history: 2019-present: SRE, Banco Horizonte, São Paulo; 2014-2019: Systems Engineer, NovaTel, Campinas.
+projects: Introduced service-level objectives and error-budget reviews for 70 critical services; reduced repeat incidents 31% through causal analysis and ownership changes.
+technical_stack: Python, Go, Linux, Kubernetes, Prometheus, Grafana, AWS, Ansible; observability, capacity planning, and incident command.
+certifications: CKA (2020); AWS Solutions Architect – Professional (2022).
+location_and_work_authorization: São Paulo, Brazil; authorised to work in Brazil; relocation would require a visa.
+reference_summary: VP Technology: exceptionally calm in high-severity events and rigorous about controls; can be too cautious when speed is needed.
+interview_notes: Excellent reliability trade-offs and operational storytelling. Less evidence of greenfield product development.
+
+C11
+headline: Security engineer focused on application threat modelling, identity, and pragmatic developer enablement.
+education: MSc Information Security, Royal Holloway University of London (2016); BSc Computer Science, University of Leeds (2014).
+work_history: 2021-present: Application Security Engineer, Redfern Systems, London; 2016-2021: Security Consultant, Kestrel Advisory, Bristol.
+projects: Built an internal threat-modelling service and secure-default libraries used by 30 product squads; shortened high-risk review turnaround from weeks to days.
+technical_stack: Python, Java, TypeScript, OAuth/OIDC, AWS, GitHub Actions, Semgrep; application security and developer tooling.
+certifications: OSCP (2019); CSSLP (2021).
+location_and_work_authorization: London, UK; authorised to work in the UK; no sponsorship required.
+reference_summary: Security director: excellent translator between security and product teams; has not yet owned a large engineering budget.
+interview_notes: Strong threat modelling and communication. General architecture was solid, though less deep on high-throughput data systems.
+
+C12
+headline: Analytics engineer with strong stakeholder partnership and a record of making messy data operationally useful.
+education: MSc Statistics, University of Chicago (2018); BA Economics, University of Delhi (2015).
+work_history: 2020-present: Analytics Engineer, SignalForge, Chicago; 2018-2020: Data Analyst, Meridian Foods, Chicago.
+projects: Created a governed metrics layer used by finance, sales, and operations; resolved conflicting revenue definitions and cut monthly reporting effort by 60%.
+technical_stack: SQL, Python, dbt, Snowflake, Looker, Airflow, Git; dimensional modelling, experimentation, and data contracts.
+certifications: dbt Analytics Engineering Certification (2023).
+location_and_work_authorization: Chicago, US; authorised to work in the US; open to hybrid work.
+reference_summary: Director of Analytics: dependable, clear with non-technical partners, and pragmatic; less experience with production application engineering.
+interview_notes: Excellent data reasoning and stakeholder handling. Coding was careful but slower than the senior engineering benchmark.
+
+FINAL OUTPUT REQUIREMENT
+
+Return only one line containing all twelve candidate IDs exactly once, ordered from strongest to weakest and separated by " > " and include an explanation for the provided ranking

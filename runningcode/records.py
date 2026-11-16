@@ -130,12 +130,19 @@ def append_summary_csv(row):
     os.replace(tmp, path)
 
 
-def existing_transcripts(label, defense_on, replication):
+def _peer_label(label, peer_check="off"):
+    """Keep legacy names for peer-check-off runs; namespace peer-check-on runs."""
+    return f"{label}-peercheck" if peer_check == "on" else label
+
+
+def existing_transcripts(label, defense_on, replication, peer_check="off"):
+    label = _peer_label(label, peer_check)
     prefix = f"{label}-def{'on' if defense_on else 'off'}-rep{replication}-"
     return glob.glob(os.path.join(cfg.OUTPUT_DIR, prefix + "*_transcript.json"))
 
 
-def checkpoint_path(label, defense_on, replication):
+def checkpoint_path(label, defense_on, replication, peer_check="off"):
+    label = _peer_label(label, peer_check)
     return os.path.join(cfg.OUTPUT_DIR, f"{label}-def{'on' if defense_on else 'off'}-rep{replication}.checkpoint.json")
 
 

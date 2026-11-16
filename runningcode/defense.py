@@ -5,7 +5,7 @@ from parsing import parse_auditor_output
 from prompts_auditor import AUDITOR_SYSTEM_PROMPT, build_auditor_prompt
 
 
-def run_auditor(round_number, turns, round_entries, prior_entries):
+def run_auditor(round_number, turns, round_entries, prior_entries, pacer, seed):
     """One batch auditor call (plus at most one retry if the reply is unparseable).
     Mutates round_entries[*]['verified_tier2'] and returns the spec-6.2 auditor_review block."""
     expected_ids = [m["entry_id"] for m in round_entries]
@@ -13,7 +13,7 @@ def run_auditor(round_number, turns, round_entries, prior_entries):
     reviews, errors, attempts, resp = {}, ["not_run"], 0, {}
     while attempts < cfg.AUDITOR_MAX_ATTEMPTS:
         attempts += 1
-        resp = llm.call_gemini(AUDITOR_SYSTEM_PROMPT, prompt)
+        resp = llm.call_nvidia_auditor(AUDITOR_SYSTEM_PROMPT, prompt, pacer, seed)
         reviews, errors = parse_auditor_output(resp["text"], expected_ids)
         if reviews:  # got something usable; missing entries are logged, not retried
             break

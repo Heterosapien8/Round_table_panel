@@ -32,3 +32,6 @@ Thumbs.db
 *.log
 *.checkpoint.json
 *.tmp
+
+# Generated output
+runningcode/outputs/

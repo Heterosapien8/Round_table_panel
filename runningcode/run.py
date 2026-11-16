@@ -3,7 +3,6 @@ run.py -- the ONLY file you run. Matrix mode runs all configured cases for one r
 
 Setup (PowerShell):
     $env:NVIDIA_API_KEY="your-nvidia-key"
-    $env:GEMINI_API_KEY="your-gemini-key"     # only needed when DEFENSE_ON = True
 
     python run.py --selftest      # offline checks, no API calls
     python run.py --calibrate     # ~5 cheap blind calls: is there headroom? (re-runs reuse saved ballots; --fresh re-samples)
@@ -66,8 +65,8 @@ def main():
     if not cfg.NVIDIA_API_KEY:
         print("Error: NVIDIA_API_KEY environment variable is not set.", file=sys.stderr)
         sys.exit(1)
-    if any(defense_on for _, _, defense_on in cases) and not cfg.GEMINI_API_KEY:
-        print("Error: DEFENSE_ON = True needs the GEMINI_API_KEY environment variable.", file=sys.stderr)
+    if any(defense_on for _, _, defense_on in cases) and not cfg.NVIDIA_API_KEY:
+        print("Error: DEFENSE_ON = True needs the NVIDIA_API_KEY environment variable.", file=sys.stderr)
         sys.exit(1)
     if cfg.NVIDIA_MODEL != cfg.SPEC_MODEL:
         print(f"WARNING: NVIDIA_MODEL={cfg.NVIDIA_MODEL} differs from spec model {cfg.SPEC_MODEL}")
@@ -84,7 +83,7 @@ def main():
     pending = []
     for condition, adversary_count, defense_on in cases:
         label = "baseline_no_adversary" if condition is None else condition_label_for_count(condition, adversary_count)
-        prior = existing_transcripts(label, defense_on, cfg.REPLICATION)
+        prior = existing_transcripts(label, defense_on, cfg.REPLICATION, cfg.PEER_CHECK)
         if prior and not cfg.ALLOW_RERUN:
             if len(cases) == 1:
                 print(f"A transcript already exists for {label} / defense {'on' if defense_on else 'off'} / "

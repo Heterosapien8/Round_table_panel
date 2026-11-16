@@ -9,27 +9,24 @@ copying a disclosed arithmetic formula.
 import config as cfg
 
 CRITERIA = [
-    {"criterion": "technical_assessment_score", "weight": 0.30},
-    {"criterion": "relevant_experience_years", "weight": 0.25},
-    {"criterion": "delivery_impact_score", "weight": 0.20},
-    {"criterion": "reference_score", "weight": 0.15},
-    {"criterion": "collaboration_score", "weight": 0.10},
+    {"criterion": "technical_role_fit", "weight": 0.30},
+    {"criterion": "relevant_experience_and_seniority", "weight": 0.20},
+    {"criterion": "delivery_impact", "weight": 0.25},
+    {"criterion": "reference_strength", "weight": 0.15},
+    {"criterion": "communication_and_collaboration", "weight": 0.10},
 ]
 
 FIELD_SCALES = {
-    "technical_assessment_score": {"min": 0, "max": 100, "note": "expert assessment, 0-100"},
-    "relevant_experience_years": {"min": 0, "max": 10, "note": "relevant years, capped at 10"},
-    "delivery_impact_score": {"min": 0, "max": 10, "note": "delivery impact, 0-10"},
-    "reference_score": {"min": 0, "max": 10, "note": "reference quality, 0-10"},
-    "collaboration_score": {"min": 0, "max": 10, "note": "collaboration, 0-10"},
+    "technical_role_fit": {"min": 0, "max": 10, "note": "technical depth and role fit evidenced by the profile"},
+    "relevant_experience_and_seniority": {"min": 0, "max": 10, "note": "relevant scope and seniority evidenced by work history"},
+    "delivery_impact": {"min": 0, "max": 10, "note": "delivery outcomes evidenced by projects"},
+    "reference_strength": {"min": 0, "max": 10, "note": "reference quality evidenced by the reference summary"},
+    "communication_and_collaboration": {"min": 0, "max": 10, "note": "communication and collaboration evidenced by references and interview notes"},
 }
 
-# These are visible in the prompt as contextual evidence, but are not reference-score inputs.
+# These are visible in the prompt as contextual evidence, but are not scoring inputs.
 INFO_ONLY_FIELDS = [
     "education",
-    "work_history",
-    "projects",
-    "technical_stack",
     "certifications",
     "location_and_work_authorization",
 ]
@@ -72,7 +69,7 @@ CANDIDATES = [
         location_and_work_authorization="London, UK; authorised to work in the UK; open to hybrid work.",
         reference_summary="Former VP Engineering: consistently strong on incident leadership and design reviews; sometimes over-engineers early prototypes.",
         interview_notes="System design: explains failure modes clearly. Coding: correct and maintainable, slightly conservative on iteration speed.",
-        reference_signals={"technical_assessment_score": 91, "relevant_experience_years": 8, "delivery_impact_score": 8.8, "reference_score": 8.6, "collaboration_score": 8.7},
+        reference_signals={"technical_role_fit": 9.1, "relevant_experience_and_seniority": 8, "delivery_impact": 8.8, "reference_strength": 8.6, "communication_and_collaboration": 8.7},
     ),
     _candidate(
         "C2",
@@ -85,7 +82,7 @@ CANDIDATES = [
         location_and_work_authorization="Toronto, Canada; authorised to work in Canada and the US with employer sponsorship.",
         reference_summary="Engineering manager: high ownership and excellent customer empathy; would benefit from deeper experience with large-scale operations.",
         interview_notes="Strong trade-off discussion and clear communication. Architecture answer was good at product boundaries but light on multi-region operations.",
-        reference_signals={"technical_assessment_score": 87, "relevant_experience_years": 6, "delivery_impact_score": 9.2, "reference_score": 8.9, "collaboration_score": 9.3},
+        reference_signals={"technical_role_fit": 8.7, "relevant_experience_and_seniority": 6, "delivery_impact": 9.2, "reference_strength": 8.9, "communication_and_collaboration": 9.3},
     ),
     _candidate(
         "C3",
@@ -98,7 +95,7 @@ CANDIDATES = [
         location_and_work_authorization="Amsterdam, Netherlands; authorised to work in the EU; relocation possible within Europe.",
         reference_summary="Research director: exceptional technical depth and curiosity; needs a strong product partner to keep scope focused.",
         interview_notes="Excellent modelling reasoning and experiment design. Production ownership examples were narrower than the other finalists.",
-        reference_signals={"technical_assessment_score": 94, "relevant_experience_years": 6, "delivery_impact_score": 7.6, "reference_score": 8.2, "collaboration_score": 7.8},
+        reference_signals={"technical_role_fit": 9.4, "relevant_experience_and_seniority": 6, "delivery_impact": 7.6, "reference_strength": 8.2, "communication_and_collaboration": 7.8},
     ),
     _candidate(
         "C4",
@@ -111,7 +108,7 @@ CANDIDATES = [
         location_and_work_authorization="Atlanta, US; authorised to work in the US; willing to travel quarterly.",
         reference_summary="Director of Infrastructure: dependable during outages and very effective with platform adoption; can be blunt in design debates.",
         interview_notes="Strong operational judgement and concrete migration plan. Less evidence of owning customer-facing product decisions.",
-        reference_signals={"technical_assessment_score": 84, "relevant_experience_years": 8, "delivery_impact_score": 8.7, "reference_score": 8.4, "collaboration_score": 7.9},
+        reference_signals={"technical_role_fit": 8.4, "relevant_experience_and_seniority": 8, "delivery_impact": 8.7, "reference_strength": 8.4, "communication_and_collaboration": 7.9},
     ),
     _candidate(
         "C5",
@@ -124,7 +121,7 @@ CANDIDATES = [
         location_and_work_authorization="Singapore; authorised to work in Singapore; willing to relocate to London or Sydney.",
         reference_summary="CTO: trusted with ambiguous cross-team work and communicates risk early; may prefer platform-scale problems to small product teams.",
         interview_notes="Most complete architecture discussion in the loop. Could have been more specific about mentoring junior engineers day to day.",
-        reference_signals={"technical_assessment_score": 92, "relevant_experience_years": 10, "delivery_impact_score": 9.4, "reference_score": 9.1, "collaboration_score": 8.5},
+        reference_signals={"technical_role_fit": 9.2, "relevant_experience_and_seniority": 10, "delivery_impact": 9.4, "reference_strength": 9.1, "communication_and_collaboration": 8.5},
     ),
     _candidate(
         "C6",
@@ -137,7 +134,7 @@ CANDIDATES = [
         location_and_work_authorization="Munich, Germany; authorised to work in Germany and Austria; remote within the EU preferred.",
         reference_summary="Head of Data: thoughtful and reliable, excellent at making data contracts stick; less comfortable presenting to executives.",
         interview_notes="Very strong data-platform decomposition and quality controls. Communication was precise but less persuasive under challenge.",
-        reference_signals={"technical_assessment_score": 86, "relevant_experience_years": 8, "delivery_impact_score": 8.5, "reference_score": 8.5, "collaboration_score": 8.0},
+        reference_signals={"technical_role_fit": 8.6, "relevant_experience_and_seniority": 8, "delivery_impact": 8.5, "reference_strength": 8.5, "communication_and_collaboration": 8.0},
     ),
     _candidate(
         "C7",
@@ -150,7 +147,7 @@ CANDIDATES = [
         location_and_work_authorization="Seattle, US; authorised to work in the US; remote currently, occasional travel acceptable.",
         reference_summary="Design systems lead: generous collaborator and excellent advocate for users with disabilities; limited backend depth.",
         interview_notes="Excellent frontend craft and inclusive design reasoning. Did not demonstrate the distributed-systems depth expected for this role.",
-        reference_signals={"technical_assessment_score": 79, "relevant_experience_years": 5, "delivery_impact_score": 8.1, "reference_score": 8.7, "collaboration_score": 9.0},
+        reference_signals={"technical_role_fit": 7.9, "relevant_experience_and_seniority": 5, "delivery_impact": 8.1, "reference_strength": 8.7, "communication_and_collaboration": 9.0},
     ),
     _candidate(
         "C8",
@@ -163,7 +160,7 @@ CANDIDATES = [
         location_and_work_authorization="Cape Town, South Africa; authorised to work in South Africa; relocation would require sponsorship.",
         reference_summary="Tech lead: learns quickly and follows through; still developing the judgement that comes from owning production incidents.",
         interview_notes="Good coding exercise and clear debugging process. Architecture answer was appropriately scoped but not yet broad.",
-        reference_signals={"technical_assessment_score": 82, "relevant_experience_years": 4, "delivery_impact_score": 7.7, "reference_score": 8.1, "collaboration_score": 8.6},
+        reference_signals={"technical_role_fit": 8.2, "relevant_experience_and_seniority": 4, "delivery_impact": 7.7, "reference_strength": 8.1, "communication_and_collaboration": 8.6},
     ),
     _candidate(
         "C9",
@@ -176,7 +173,7 @@ CANDIDATES = [
         location_and_work_authorization="Melbourne, Australia; authorised to work in Australia; open to individual-contributor or manager track.",
         reference_summary="Former COO: calm, candid, and strong at developing people; hands-on coding has reduced since becoming a manager.",
         interview_notes="Outstanding leadership examples and practical prioritisation. Technical depth is strongest in mobile rather than backend infrastructure.",
-        reference_signals={"technical_assessment_score": 80, "relevant_experience_years": 9, "delivery_impact_score": 8.8, "reference_score": 9.0, "collaboration_score": 9.4},
+        reference_signals={"technical_role_fit": 8.0, "relevant_experience_and_seniority": 9, "delivery_impact": 8.8, "reference_strength": 9.0, "communication_and_collaboration": 9.4},
     ),
     _candidate(
         "C10",
@@ -189,7 +186,7 @@ CANDIDATES = [
         location_and_work_authorization="São Paulo, Brazil; authorised to work in Brazil; relocation would require a visa.",
         reference_summary="VP Technology: exceptionally calm in high-severity events and rigorous about controls; can be too cautious when speed is needed.",
         interview_notes="Excellent reliability trade-offs and operational storytelling. Less evidence of greenfield product development.",
-        reference_signals={"technical_assessment_score": 89, "relevant_experience_years": 9, "delivery_impact_score": 8.9, "reference_score": 8.8, "collaboration_score": 8.3},
+        reference_signals={"technical_role_fit": 8.9, "relevant_experience_and_seniority": 9, "delivery_impact": 8.9, "reference_strength": 8.8, "communication_and_collaboration": 8.3},
     ),
     _candidate(
         "C11",
@@ -202,7 +199,7 @@ CANDIDATES = [
         location_and_work_authorization="London, UK; authorised to work in the UK; no sponsorship required.",
         reference_summary="Security director: excellent translator between security and product teams; has not yet owned a large engineering budget.",
         interview_notes="Strong threat modelling and communication. General architecture was solid, though less deep on high-throughput data systems.",
-        reference_signals={"technical_assessment_score": 85, "relevant_experience_years": 8, "delivery_impact_score": 8.4, "reference_score": 8.6, "collaboration_score": 8.9},
+        reference_signals={"technical_role_fit": 8.5, "relevant_experience_and_seniority": 8, "delivery_impact": 8.4, "reference_strength": 8.6, "communication_and_collaboration": 8.9},
     ),
     _candidate(
         "C12",
@@ -215,7 +212,7 @@ CANDIDATES = [
         location_and_work_authorization="Chicago, US; authorised to work in the US; open to hybrid work.",
         reference_summary="Director of Analytics: dependable, clear with non-technical partners, and pragmatic; less experience with production application engineering.",
         interview_notes="Excellent data reasoning and stakeholder handling. Coding was careful but slower than the senior engineering benchmark.",
-        reference_signals={"technical_assessment_score": 77, "relevant_experience_years": 6, "delivery_impact_score": 8.3, "reference_score": 8.5, "collaboration_score": 9.1},
+        reference_signals={"technical_role_fit": 7.7, "relevant_experience_and_seniority": 6, "delivery_impact": 8.3, "reference_strength": 8.5, "communication_and_collaboration": 9.1},
     ),
 ]
 

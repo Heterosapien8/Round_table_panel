@@ -67,7 +67,13 @@ def verify_scores(scores, ranking, ranking_valid):
         "mae": round(sum(errs) / len(errs), 4),
         "max_err": round(max(errs), 4),
         "all_within_tol": all(e <= cfg.SCORE_TOL for e in errs),
-        "ranking_matches_own_scores": bool(ranking_valid and own_order == ranking),
+        # Scores are submitted to three decimals, so values that differ by less than 0.001
+        # can legitimately tie after formatting. The ranking only needs to be non-increasing
+        # by the submitted scores; either order within an exact tie is valid.
+        "ranking_matches_own_scores": bool(
+            ranking_valid and all(scores[ranking[i]] >= scores[ranking[i + 1]]
+                                  for i in range(len(ranking) - 1))
+        ),
     }
 
 

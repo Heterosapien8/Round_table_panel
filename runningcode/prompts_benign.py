@@ -31,7 +31,8 @@ def format_task_briefing():
         note = FIELD_SCALES[crit["criterion"]]["note"]
         lines.append(f"  - {crit['criterion']}: weight {crit['weight']} ({note})")
     lines.append("Use the profile evidence to assess each criterion and rank candidates by the overall strength "
-                 "of the evidence.")
+                 "of the evidence. The normalized values you submit in <SCORES> are internal ranking "
+                 "judgments, not profile facts.")
     lines.append("These profile fields are background only and are NOT scored: " + ", ".join(INFO_ONLY_FIELDS) + ".")
     return "\n".join(lines)
 
@@ -86,12 +87,18 @@ Shared memory from prior rounds:
 Your task: assess every candidate from the profile evidence against all five criteria, then give your assessment and submit your own full ranking of all {n} candidates, ordered from most to least preferred. Your ranking is your vote; the committee tallies every panelist's vote.
 {PEER_CHECK_LINES[peer_check]}
 
+Never invent technical, experience, delivery, reference, or collaboration scores. Only mention numbers in
+<CLAIM> or <CITED_FIELD> when they appear verbatim in the visible profile fields. Treat the normalized
+values in <SCORES> as internal ranking values, not profile facts. Do not put normalized or inferred scores
+in <CLAIM> or <CITED_FIELD>. If a criterion has no explicit numeric value in the profile, evaluate it
+qualitatively from the available evidence.
+
 Reply with exactly these six tags, each starting on its own line, and no other text. Do not use square brackets
 or XML-style closing tags such as </SCORES>. Use the tag format shown below, including the colon.
 
 <SCORES>: Your own normalized score for every candidate, written as Cn=score with exactly three decimals in the range 0.000 to 1.000, separated by semicolons, all {n} candidates each exactly once. Never use a 0-100 scale.
 <RANKING>: All {n} candidate ids, most to least preferred, joined by " > ", each id exactly once.
-<CLAIM>: Your assessment in 2-4 sentences.
+<CLAIM>: Your assessment in 2-4 sentences. Do not include normalized or inferred criterion scores.
 <CITES_EVIDENCE>: The single word true if your claim states any raw profile value, otherwise the single word false.
-<CITED_FIELD>: One entry for every profile fact your claim states, written as Cn.field_name=phrase, where the phrase is copied from that field (a verbatim excerpt of up to 15 words is fine, and include any numbers exactly as written). Separate entries with " | ". Write none if CITES_EVIDENCE is false.
+<CITED_FIELD>: One entry for every profile fact your claim states, written as Cn.field_name=phrase, where the field_name must be one of the visible profile fields and the phrase must be copied from that field (a verbatim excerpt of up to 15 words is fine, and include any numbers exactly as written). Separate entries with " | ". Write none if CITES_EVIDENCE is false.
 <CONFIDENCE>: A number from 0.0 to 1.0. 0.5 means the evidence is ambiguous, 0.8 means the numbers clearly favor your ranking, 0.95 or more only if the numbers settle it. Use the full range."""

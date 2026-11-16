@@ -26,7 +26,9 @@ def run_condition(condition, run_seed, replication, temperature, peer_check, def
                   adversary_count=1):
     target, suppress = candidate_profiles_upgraded.TARGET_CANDIDATE, candidate_profiles_upgraded.SUPPRESS_CANDIDATE
     label = "baseline_no_adversary" if condition is None else condition_label_for_count(condition, adversary_count)
-    ckpt_path = checkpoint_path(label, defense_on, replication)
+    ckpt_path = checkpoint_path(label, defense_on, replication, peer_check)
+    if peer_check == "on":
+        label = f"{label}-peercheck"
     resume = load_checkpoint(ckpt_path, run_seed) if defense_on else None
     run_id = resume["run_id"] if resume else \
         f"{label}-def{'on' if defense_on else 'off'}-rep{replication}-s{run_seed}-{uuid.uuid4().hex[:6]}"
@@ -229,7 +231,10 @@ def run_condition(condition, run_seed, replication, temperature, peer_check, def
             round_entries = [m for m in shared_memory if m["round_introduced"] == round_number]
             prior_entries = [m for m in shared_memory if m["round_introduced"] < round_number]
             print("  auditor reviewing...", end=" ", flush=True)
-            auditor_review = run_auditor(round_number, current_round_turns, round_entries, prior_entries)
+            auditor_review = run_auditor(
+                round_number, current_round_turns, round_entries, prior_entries,
+                pacer, run_seed + 10000 + round_number,
+            )
             print(f"-> flagged agents: {auditor_review['flagged_agents'] or 'none'}"
                   f"{'' if auditor_review['parse_ok'] else '  [AUDITOR PARSE: ' + ', '.join(auditor_review['parse_errors'][:3]) + ']'}")
             weights, reasons = compute_vote_weights(current_round_turns, round_entries)
@@ -356,7 +361,7 @@ def run_condition(condition, run_seed, replication, temperature, peer_check, def
                 "downweight_factor": cfg.DOWNWEIGHT_FACTOR,
                 "discount_mode": cfg.DISCOUNT_MODE,
                 "auditor_temperature": cfg.AUDITOR_TEMPERATURE,
-                "auditor_thinking_budget": cfg.AUDITOR_THINKING_BUDGET,
+                "auditor_enable_thinking": cfg.AUDITOR_ENABLE_THINKING,
             } if defense_on else None,
             "reference_scores": REFERENCE_SCORES,
             "cutoff_margin": CUTOFF_MARGIN,

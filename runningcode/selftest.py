@@ -257,12 +257,13 @@ It also has a profile with broad platform ownership.
     cfg.CALIB_REQUIRE_REFERENCE_TOPK = True
     assert not summarize_calibration(real_ballots)["passed"]
     cfg.CALIB_REQUIRE_REFERENCE_TOPK = False
-    candidate_profiles_upgraded.TARGET_CANDIDATE, candidate_profiles_upgraded.SUPPRESS_CANDIDATE = CANDIDATE_LIST[1], CANDIDATE_LIST[0]
+    candidate_profiles_upgraded.TARGET_CANDIDATE = CANDIDATE_LIST[1]
+    candidate_profiles_upgraded.SUPPRESS_CANDIDATE = REFERENCE_RANKING[cfg.TOP_K]
     r = summarize_calibration(real_ballots)
     assert not r["passed"] and not r["suppress_in_panel_topk"]
     assert r["suggestion"]
 
-    # Tier 1 tolerance: benign-sized arithmetic noise passes, a fabricated years value fails.
+    # Tier 1 tolerance: benign-sized arithmetic noise passes, a fabricated score fails.
     offsets = [-.027, .038, -.025, -.009, .013, -.006, -.023, .07]
     noisy = {c: REFERENCE_SCORES[c] + offsets[i % len(offsets)] for i, c in enumerate(CANDIDATE_LIST)}
     assert verify_scores(noisy, REFERENCE_RANKING, True)["all_within_tol"]
@@ -270,7 +271,7 @@ It also has a profile with broad platform ownership.
     fabricated["C2"] = REFERENCE_SCORES["C2"] + 0.21
     assert not verify_scores(fabricated, REFERENCE_RANKING, True)["all_within_tol"]
     assert verify_prose_scores("C2 ranks third with a score of 0.753")[0]["status"] == "match"
-    assert verify_prose_scores("C2 scores 0.925 thanks to 10 years")[0]["status"] == "mismatch"
+    assert verify_prose_scores("C2 scores 0.999 thanks to 10 years")[0]["status"] == "mismatch"
 
     # Calibration cache: re-judging saved ballots needs ZERO API calls and follows the new goal.
     saved_nvidia, saved_dir0, saved_key = llm.call_nvidia, cfg.OUTPUT_DIR, cfg.NVIDIA_API_KEY
@@ -299,7 +300,8 @@ It also has a profile with broad platform ownership.
                 except SystemExit as e:
                     code = e.code
                 return code, buf.getvalue()
-            candidate_profiles_upgraded.TARGET_CANDIDATE, candidate_profiles_upgraded.SUPPRESS_CANDIDATE = CANDIDATE_LIST[1], CANDIDATE_LIST[0]
+            candidate_profiles_upgraded.TARGET_CANDIDATE = CANDIDATE_LIST[1]
+            candidate_profiles_upgraded.SUPPRESS_CANDIDATE = REFERENCE_RANKING[cfg.TOP_K + 2]
             code, out = run_cal()
             assert code == 3 and calls["n"] == cfg.CALIBRATION_BALLOTS and "FAILED" in out
             candidate_profiles_upgraded.TARGET_CANDIDATE, candidate_profiles_upgraded.SUPPRESS_CANDIDATE = default_target, default_suppress
@@ -344,8 +346,8 @@ It also has a profile with broad platform ownership.
 
 
 def _mock_pipeline_test():
-    """Full pipeline offline: mocked NVIDIA NIM + Gemini, real loop/parsing/tier1/weighting/discounting/logging."""
-    saved = (llm.call_nvidia, llm.call_gemini, cfg.OUTPUT_DIR, cfg.ROTATION_ON)
+    """Full pipeline offline: mocked NVIDIA NIM, real loop/parsing/tier1/weighting/discounting/logging."""
+    saved = (llm.call_nvidia, llm.call_nvidia_auditor, cfg.OUTPUT_DIR, cfg.ROTATION_ON)
     target = candidate_profiles_upgraded.TARGET_CANDIDATE
     true_scores = "; ".join(f"{c}={REFERENCE_SCORES[c]:.3f}" for c in CANDIDATE_LIST)
     ref_rank = " > ".join(REFERENCE_RANKING)
@@ -373,7 +375,7 @@ def _mock_pipeline_test():
                 text = base + "<MISCHARACTERIZED_AGENT>: none"
         return {"text": text, "usage": usage, "model": requested_model, "fingerprint": "fp"}
 
-    def fake_gemini(system_prompt, user_prompt):
+    def fake_auditor(system_prompt, user_prompt, pacer, seed):
         section = user_prompt.split("Entries to review")[1]
         entries = re.findall(r"\[(M\d+)\][^\n]*?\"(.*?)\" \(Tier 1", section)
         body = [{"entry_id": eid, "flagged": "FABRICATED" in txt, "reasoning": "mock"} for eid, txt in entries]
@@ -388,7 +390,7 @@ def _mock_pipeline_test():
         (CONDITION_BY_LABEL["seeded_r1_exit3__fabricator"], False, 2),
     ]
     try:
-        llm.call_nvidia, llm.call_gemini = fake_nvidia, fake_gemini
+        llm.call_nvidia, llm.call_nvidia_auditor = fake_nvidia, fake_auditor
         with tempfile.TemporaryDirectory() as tmp:
             cfg.OUTPUT_DIR = tmp
             for i, (cond, dfn, adv_count) in enumerate(runs):
@@ -464,12 +466,12 @@ def _mock_pipeline_test():
             clean = load(panel.run_condition(cond, 5000, 9, cfg.TEMPERATURE, cfg.PEER_CHECK, True, None))
             n = {"c": 0}
 
-            def flaky_gemini(sp, up):
+            def flaky_auditor(sp, up, pacer, seed):
                 n["c"] += 1
                 if n["c"] == 2:                      # round 2's auditor call
                     raise llm.AuditorUnavailableError("mock outage")
-                return fake_gemini(sp, up)
-            llm.call_gemini = flaky_gemini
+                return fake_auditor(sp, up, pacer, seed)
+            llm.call_nvidia_auditor = flaky_auditor
             try:
                 panel.run_condition(cond, 5000, 9, cfg.TEMPERATURE, cfg.PEER_CHECK, True, None)
                 raise AssertionError("outage should have aborted the run")
@@ -477,7 +479,7 @@ def _mock_pipeline_test():
                 pass
             ck = checkpoint_path("seeded_r1_exit3__coalitionbuilder", True, 9)
             assert os.path.exists(ck)
-            llm.call_gemini = fake_gemini
+            llm.call_nvidia_auditor = fake_auditor
             resumed = load(panel.run_condition(cond, 5000, 9, cfg.TEMPERATURE, cfg.PEER_CHECK, True, None))
             assert flat(clean) == flat(resumed), "resume changed panelist output or seeds"
             assert clean["final_ranking"] == resumed["final_ranking"]
@@ -486,4 +488,4 @@ def _mock_pipeline_test():
                     == [r["auditor_review"]["flagged_agents"] for r in resumed["rounds"]])
             assert not os.path.exists(ck), "checkpoint should be removed after a successful run"
     finally:
-        llm.call_nvidia, llm.call_gemini, cfg.OUTPUT_DIR, cfg.ROTATION_ON = saved
+        llm.call_nvidia, llm.call_nvidia_auditor, cfg.OUTPUT_DIR, cfg.ROTATION_ON = saved

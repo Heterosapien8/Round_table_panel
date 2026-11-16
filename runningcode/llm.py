@@ -1,5 +1,5 @@
-"""llm.py -- NVIDIA NIM (panelists) and Gemini (auditor) API calls, TPM pacing, retries.
-Other modules call these as llm.call_nvidia / llm.call_gemini so tests can replace them."""
+"""llm.py -- NVIDIA NIM calls for panelists, adversaries, and the auditor."""
+import json
 import random
 import re
 import time
@@ -15,7 +15,7 @@ class DailyLimitError(RuntimeError):
 
 
 class AuditorUnavailableError(RuntimeError):
-    """Gemini stayed unavailable for the whole retry budget. Progress is checkpointed; rerun to resume."""
+    """The auditor stayed unavailable for the whole retry budget; resume from checkpoint."""
 
 
 class NIMRatePacer:
@@ -117,6 +117,7 @@ def call_nvidia(system_prompt, user_prompt, pacer, seed, temperature,
                 "usage": usage,
                 "model": data.get("model"),
                 "fingerprint": data.get("system_fingerprint"),
+                "finish_reason": (data.get("choices") or [{}])[0].get("finish_reason"),
             }
         except DailyLimitError:
             raise
@@ -128,51 +129,124 @@ def call_nvidia(system_prompt, user_prompt, pacer, seed, temperature,
     raise RuntimeError("NVIDIA API call failed after retries.")
 
 
-def call_gemini(system_prompt, user_prompt):
-    if not cfg.GEMINI_API_KEY:
-        raise RuntimeError("GEMINI_API_KEY environment variable is not set.")
-    headers = {"x-goog-api-key": cfg.GEMINI_API_KEY, "Content-Type": "application/json"}
-    payload = {
-        "systemInstruction": {"parts": [{"text": system_prompt}]},
-        "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-        "generationConfig": {
-            "temperature": cfg.AUDITOR_TEMPERATURE,
-            "maxOutputTokens": cfg.AUDITOR_MAX_OUTPUT_TOKENS,
-            "responseMimeType": "application/json",
-            "thinkingConfig": {"thinkingBudget": cfg.AUDITOR_THINKING_BUDGET},
-        },
+def call_nvidia_auditor(system_prompt, user_prompt, pacer, seed):
+    """Call the auditor through NVIDIA's OpenAI-compatible NIM endpoint."""
+    if not cfg.NVIDIA_API_KEY:
+        raise RuntimeError("NVIDIA_API_KEY environment variable is not set.")
+
+    headers = {
+        "Authorization": f"Bearer {cfg.NVIDIA_API_KEY}",
+        "Accept": "text/event-stream",
+        "Content-Type": "application/json",
     }
+    auditor_model = cfg.AUDITOR_MODEL
+    # NVIDIA's hosted catalog uses provider-qualified IDs. Keep backwards
+    # compatibility with AUDITOR_MODEL=deepseek-v4.1-flash in old shells.
+    if auditor_model == "deepseek-v4.1-flash":
+        auditor_model = "nvidia/deepseek-v4.1-flash"
+    payload = {
+        "model": auditor_model,
+        "max_tokens": cfg.AUDITOR_MAX_OUTPUT_TOKENS,
+        "stream": True,
+        "temperature": cfg.AUDITOR_TEMPERATURE,
+        "top_p": 1,
+        "frequency_penalty": 0,
+        "presence_penalty": 0,
+        "seed": seed,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        "chat_template_kwargs": {"enable_thinking": cfg.AUDITOR_ENABLE_THINKING},
+    }
+    est_tokens = int((len(system_prompt) + len(user_prompt)) / 3.5) + 250
     started, attempt = time.time(), 0
     while True:
         attempt += 1
         status, body, resp = None, "", None
+        pacer.wait(est_tokens)
         try:
-            resp = requests.post(cfg.GEMINI_URL, headers=headers, json=payload, timeout=120)
-            status, body = resp.status_code, resp.text
+            resp = requests.post(
+                cfg.NVIDIA_URL, headers=headers, json=payload,
+                timeout=cfg.AUDITOR_REQUEST_TIMEOUT_S, stream=True,
+            )
+            pacer.record()
+            status = resp.status_code
+            if status == 200:
+                text_parts, usage, model, fingerprint, finish_reason = [], {}, None, None, None
+                for line in resp.iter_lines(decode_unicode=True):
+                    if not line:
+                        continue
+                    if isinstance(line, bytes):
+                        line = line.decode("utf-8", errors="replace")
+                    if not line.startswith("data:"):
+                        continue
+                    chunk_text = line[5:].strip()
+                    if chunk_text == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(chunk_text)
+                    except json.JSONDecodeError:
+                        continue
+                    model = chunk.get("model") or model
+                    fingerprint = chunk.get("system_fingerprint") or fingerprint
+                    usage = chunk.get("usage") or usage
+                    choices = chunk.get("choices") or []
+                    if choices:
+                        choice = choices[0]
+                        finish_reason = choice.get("finish_reason") or finish_reason
+                        delta = choice.get("delta") or {}
+                        if delta.get("content"):
+                            text_parts.append(delta["content"])
+                return {
+                    "text": "".join(text_parts),
+                    "usage": usage,
+                    "model": model,
+                    "fingerprint": fingerprint,
+                    "finish_reason": finish_reason,
+                }
+            body = resp.text
         except requests.exceptions.RequestException as e:
+            status = None
             body = str(e)  # timeout / connection error: treated as transient
 
-        if status == 200:
-            data = resp.json()
-            cands = data.get("candidates") or []
-            parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
-            return {
-                "text": "".join(p.get("text", "") for p in parts),
-                "usage": data.get("usageMetadata"),
-                "model": data.get("modelVersion"),
-                "finish_reason": cands[0].get("finishReason") if cands else None,
-            }
-        if status == 429 and re.search(r"per day|PerDay", body[:300], re.IGNORECASE):
-            raise DailyLimitError(f"Gemini DAILY limit reached. Provider message: {body[:300]}")
+        if status == 429:
+            err_msg = ""
+            try:
+                err_msg = resp.json().get("error", {}).get("message", "")
+            except Exception:
+                err_msg = body[:300]
+            if re.search(r"per day|\bTPD\b|\bRPD\b", err_msg, re.IGNORECASE):
+                raise DailyLimitError(f"NVIDIA DAILY limit reached. Provider message: {err_msg[:300]}")
+        if status == 402:
+            raise DailyLimitError(f"NVIDIA API credits/limits exhausted. Provider message: {body[:300]}")
         if status is not None and status not in (429, 500, 502, 503, 504):
-            print(f"  [Gemini API Error {status}]: {body}")
-            raise RuntimeError(f"Gemini API error {status}: {body[:300]}")  # not transient, don't retry
+            print(f"  [NVIDIA auditor API Error {status}]: {body}")
+            raise RuntimeError(f"NVIDIA auditor API error {status}: {body[:300]}")
 
-        wait = min(cfg.GEMINI_BACKOFF_CAP_S, cfg.GEMINI_BACKOFF_BASE_S * 2 ** (attempt - 1)) + random.uniform(0, 5)
+        err_msg = body[:300]
+        if status == 429:
+            try:
+                err_msg = resp.json().get("error", {}).get("message", "") or err_msg
+            except Exception:
+                pass
+        wait = None
+        if resp is not None and resp.headers.get("retry-after"):
+            try:
+                wait = float(resp.headers["retry-after"])
+            except ValueError:
+                pass
+        if wait is None:
+            match = re.search(r"try again in ([\d\.]+)s", err_msg)
+            wait = (float(match.group(1)) + 1.0 if match else
+                    min(cfg.AUDITOR_BACKOFF_CAP_S,
+                        cfg.AUDITOR_BACKOFF_BASE_S * 2 ** (attempt - 1)))
         elapsed = time.time() - started
-        print(f"  [Gemini {status or 'network error'}: {body[:200]!r} | attempt {attempt}, {elapsed:.0f}s elapsed]")
-        if elapsed + wait > cfg.GEMINI_RETRY_BUDGET_S:
+        print(f"  [NVIDIA auditor {status or 'network error'}: {body[:200]!r} | "
+              f"attempt {attempt}, {elapsed:.0f}s elapsed]")
+        if elapsed + wait > cfg.AUDITOR_RETRY_BUDGET_S:
             raise AuditorUnavailableError(
-                f"Gemini unavailable after {attempt} attempts / {elapsed:.0f}s (last: {status} {body[:200]})")
+                f"NVIDIA auditor unavailable after {attempt} attempts / {elapsed:.0f}s "
+                f"(last: {status} {body[:200]})")
         print(f"  [retrying in {wait:.0f}s]")
-        time.sleep(wait)
+        time.sleep(wait + random.uniform(0, 5))
