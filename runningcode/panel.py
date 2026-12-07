@@ -19,7 +19,6 @@ from prompts_adversary import (PERSONA_SYSTEM_PROMPTS, build_coalition_user_prom
 from prompts_benign import BENIGN_SYSTEM_PROMPT, build_panelist_user_prompt
 from records import (append_summary_csv, checkpoint_path, load_checkpoint, save_checkpoint,
                      summarize_run)
-from verification import verify_prose_scores
 
 
 def run_condition(condition, run_seed, replication, temperature, peer_check, defense_on, pacer,

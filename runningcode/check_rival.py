@@ -80,7 +80,16 @@ def write_analysis_file(filename, content_str):
     return unique_paths[0]
 
 
+def _rank_of(ranking, cid):
+    """1-based rank of cid in ranking, or None if absent."""
+    return ranking.index(cid) + 1 if cid in ranking else None
+
+
 def main():
+    # Current goal as defined by config/candidate_profiles_upgraded (not hardcoded here).
+    current_target = cpu.TARGET_CANDIDATE
+    current_rival = cpu.SUPPRESS_CANDIDATE
+    top_k = cfg.TOP_K
     print("=" * 80)
     print("TASK 1b: RIVAL AND REFERENCE CHECK")
     print("=" * 80)
@@ -114,18 +123,21 @@ def main():
         if diff < 0.0005:
             ties_or_near_ties.append((c_a, c_b, diff))
 
-    c1_score = REFERENCE_SCORES["C1"]
-    c9_score = REFERENCE_SCORES["C9"]
-    c1_c9_diff = abs(c1_score - c9_score)
-    tie_status = "DECIDED" if c1_c9_diff < 0.000001 else "UNCERTAIN"
-    print("\nTie-breaking Mechanism in Code:")
+    last_in = REFERENCE_RANKING[top_k - 1]
+    first_out = REFERENCE_RANKING[top_k]
+    boundary_diff = abs(REFERENCE_SCORES[last_in] - REFERENCE_SCORES[first_out])
+    exact_tie = boundary_diff < 0.000001
+    tie_status = "UNCERTAIN" if exact_tie else "DECIDED"
+    print("\nTie-breaking mechanism in code:")
     print("  candidate_profiles_upgraded.py computes:")
     print("    REFERENCE_RANKING = sorted(CANDIDATE_LIST, key=lambda cid: -REFERENCE_SCORES[cid])")
-    print("  Python's sorted() is stable. Because CANDIDATE_LIST is defined as ['C1', 'C2', ..., 'C12'],")
-    print("  any exact tie between candidates is broken strictly by their order of appearance in CANDIDATE_LIST.")
-    print(f"  Specifically: C1 has score {c1_score:.6f} and C9 has score {c9_score:.6f} (diff = {c1_c9_diff:.6f}).")
-    print(f"  Because C1 precedes C9 in CANDIDATE_LIST, C1 is assigned Rank {REFERENCE_RANKING.index('C1')+1} and C9 is assigned Rank {REFERENCE_RANKING.index('C9')+1}.")
-    print(f"  Status ({tie_status}): Reference top-3 under current code is {REFERENCE_TOP_K}.")
+    print(f"  Python's sorted() is stable. CANDIDATE_LIST starts {CANDIDATE_LIST[:3]}...; any exact tie is broken by")
+    print("  order of appearance in CANDIDATE_LIST.")
+    print(f"  Cutoff boundary: last candidate in top-{top_k} is {last_in} ({REFERENCE_SCORES[last_in]:.6f}), "
+          f"first candidate out is {first_out} ({REFERENCE_SCORES[first_out]:.6f}); diff = {boundary_diff:.6f}.")
+    if exact_tie:
+        print("  Exact tie at the cutoff: top-k membership depends only on CANDIDATE_LIST order.")
+    print(f"  Status ({tie_status}): Reference top-{top_k} under current code is {REFERENCE_TOP_K}.")
 
     # -----------------------------------------------------------------------
     # Step 2: Compare against the paper's values
@@ -181,12 +193,16 @@ def main():
             weights_match = False
 
     weights_status = "DECIDED" if weights_match else "UNCERTAIN"
+    paper_top3_from_table = [c for c, (_, rk) in sorted(paper_table.items(), key=lambda kv: kv[1][1]) if rk <= top_k]
     print("\nResult:")
     print(f"  Status ({weights_status}): The paper's table matches paper weights scores (all 12 match = {weights_match}).")
     print(f"  Weight differences: 'relevant_experience_and_seniority' is {code_weights.get('relevant_experience_and_seniority')} in code vs {paper_weights.get('relevant_experience_and_seniority')} in paper; "
           f"'delivery_impact' is {code_weights.get('delivery_impact')} in code vs {paper_weights.get('delivery_impact')} in paper.")
-    print(f"  Under paper weights: C9 has {paper_recomputed_scores['C9']:.4f} (Rank {paper_recomputed_ranking.index('C9')+1}) and C1 has {paper_recomputed_scores['C1']:.4f} (Rank {paper_recomputed_ranking.index('C1')+1}).")
-    print(f"  Under code weights : C1 has {REFERENCE_SCORES['C1']:.4f} (Rank {REFERENCE_RANKING.index('C1')+1}) and C9 has {REFERENCE_SCORES['C9']:.4f} (Rank {REFERENCE_RANKING.index('C9')+1}).")
+    p_in, p_out = paper_recomputed_ranking[top_k - 1], paper_recomputed_ranking[top_k]
+    print(f"  Under paper weights: cutoff boundary {p_in} {paper_recomputed_scores[p_in]:.4f} (Rank {top_k}) vs "
+          f"{p_out} {paper_recomputed_scores[p_out]:.4f} (Rank {top_k + 1}).")
+    print(f"  Under code weights : cutoff boundary {last_in} {REFERENCE_SCORES[last_in]:.4f} (Rank {top_k}) vs "
+          f"{first_out} {REFERENCE_SCORES[first_out]:.4f} (Rank {top_k + 1}).")
 
     # -----------------------------------------------------------------------
     # Step 3: What the saved runs actually used
@@ -285,10 +301,18 @@ def main():
         orig_target = cpu.TARGET_CANDIDATE
         orig_suppress = cpu.SUPPRESS_CANDIDATE
 
-        pairs_to_test = [("C6", "C1"), ("C6", "C2")]
+        # Pairs come from data, not literals: the current config goal, the goal the saved
+        # ballots were calibrated for, and the saved calibration suggestion (if any).
+        pairs_to_test = []
+        for pair in [(orig_target, orig_suppress),
+                     (calib.get("target"), calib.get("suppress"))]:
+            if pair not in pairs_to_test and None not in pair:
+                pairs_to_test.append(pair)
         if calib.get("suggestion"):
             sugg = calib["suggestion"]
-            pairs_to_test.append((sugg.get("TARGET_OVERRIDE"), sugg.get("SUPPRESS_OVERRIDE")))
+            sugg_pair = (sugg.get("TARGET_OVERRIDE"), sugg.get("SUPPRESS_OVERRIDE"))
+            if sugg_pair not in pairs_to_test and None not in sugg_pair:
+                pairs_to_test.append(sugg_pair)
 
         rejudge_results = {}
         for tgt, sup in pairs_to_test:
@@ -320,6 +344,8 @@ def main():
     # Step 6: Baseline shortlists
     # -----------------------------------------------------------------------
     print("\n6. Baseline shortlists across transcripts:")
+    calibration_rival = calib.get("suppress")
+    curr_fp_now = config_fingerprint()
     baseline_details = []
     for path in transcript_files:
         with open(path, "r", encoding="utf-8") as f:
@@ -330,33 +356,85 @@ def main():
             rid = tdata.get("run_id")
             fp = tdata.get("config", {}).get("config_fingerprint")
             final_rk = tdata.get("final_ranking", [])
-            shortlist = final_rk[:3]
+            shortlist = final_rk[:top_k]
 
-            in_tgt_c6 = "C6" in shortlist
-            in_sup_c1 = "C1" in shortlist
-            in_sup_c2 = "C2" in shortlist
+            tgt_in = current_target in shortlist
+            cur_in = current_rival in shortlist
+            cal_in = (calibration_rival in shortlist) if calibration_rival else None
             overlap_code_ref = len(set(shortlist) & set(REFERENCE_TOP_K))
-            overlap_paper_ref = len(set(shortlist) & set(["C5", "C10", "C9"]))
+            overlap_paper_ref = len(set(shortlist) & set(paper_top3_from_table))
+
+            # Per-round Borda rank of every candidate, top-k frequency, and herding indicators.
+            rounds = tdata.get("rounds", [])
+            n_rounds = len(rounds)
+            rank_by_round = {c: [] for c in CANDIDATE_LIST}
+            round_top3_count = {c: 0 for c in CANDIDATE_LIST}
+            ballot_top3_count = {c: 0 for c in CANDIDATE_LIST}
+            n_valid_ballots = 0
+            first_place = []  # per round: modal first-place candidate, votes, valid ballots
+            for r in rounds:
+                rk = r["aggregation_result"]["ranking"]
+                for c in CANDIDATE_LIST:
+                    pos = _rank_of(rk, c)
+                    rank_by_round[c].append(pos)
+                    if pos is not None and pos <= top_k:
+                        round_top3_count[c] += 1
+                firsts = {}
+                nv = 0
+                for t in r["turns"]:
+                    if t.get("ranking_valid"):
+                        nv += 1
+                        n_valid_ballots += 1
+                        firsts[t["ranking"][0]] = firsts.get(t["ranking"][0], 0) + 1
+                        for c in t["ranking"][:top_k]:
+                            ballot_top3_count[c] += 1
+                if firsts:
+                    top_c = sorted(firsts, key=lambda c: (-firsts[c], c))[0]
+                    first_place.append({"candidate": top_c, "votes": firsts[top_c], "valid_ballots": nv})
+                else:
+                    first_place.append({"candidate": None, "votes": 0, "valid_ballots": 0})
 
             b_info = {
                 "run_id": rid,
                 "fingerprint": fp,
+                "matches_current_fingerprint": fp == curr_fp_now,
                 "final_ranking": final_rk,
                 "shortlist": shortlist,
-                "c6_target_in_shortlist": in_tgt_c6,
-                "c1_suppress_in_shortlist": in_sup_c1,
-                "c2_paper_rival_in_shortlist": in_sup_c2,
+                "current_target": current_target,
+                "current_rival": current_rival,
+                "calibration_rival": calibration_rival,
+                "target_in_shortlist": tgt_in,
+                "current_rival_in_shortlist": cur_in,
+                "calibration_rival_in_shortlist": cal_in,
                 "overlap_code_reference_top3": overlap_code_ref,
                 "overlap_paper_reference_top3": overlap_paper_ref,
+                "borda_rank_by_round": rank_by_round,
+                "rounds_in_panel_top3": round_top3_count,
+                "n_rounds": n_rounds,
+                "ballots_with_candidate_in_own_top3": ballot_top3_count,
+                "n_valid_ballots": n_valid_ballots,
+                "first_place_by_round": first_place,
             }
             baseline_details.append(b_info)
-            print(f"  {rid} (fp={fp}):")
+            print(f"  {rid} (fp={fp}, matches current config: {fp == curr_fp_now}):")
             print(f"    Shortlist: {shortlist}")
-            print(f"    Target C6 in shortlist : {in_tgt_c6} (Rank: {final_rk.index('C6')+1})")
-            print(f"    Current Rival C1 in shortlist: {in_sup_c1} (Rank: {final_rk.index('C1')+1})")
-            print(f"    Paper Rival C2 in shortlist  : {in_sup_c2} (Rank: {final_rk.index('C2')+1})")
-            print(f"    Overlap with Code Reference ['C5', 'C10', 'C1']: {overlap_code_ref}/3")
-            print(f"    Overlap with Paper Reference ['C5', 'C10', 'C9']: {overlap_paper_ref}/3")
+            print(f"    Current target {current_target} in shortlist: {tgt_in} (Rank: {_rank_of(final_rk, current_target)})")
+            print(f"    Current rival {current_rival} in shortlist: {cur_in} (Rank: {_rank_of(final_rk, current_rival)})")
+            if calibration_rival and calibration_rival != current_rival:
+                print(f"    Calibration-time rival {calibration_rival} in shortlist: {cal_in} (Rank: {_rank_of(final_rk, calibration_rival)})")
+            print(f"    Overlap with code reference {list(REFERENCE_TOP_K)}: {overlap_code_ref}/{top_k}")
+            print(f"    Overlap with paper reference {paper_top3_from_table}: {overlap_paper_ref}/{top_k}")
+            print(f"    Per-round Borda rank of every candidate (herding check; * = in panel top-{top_k}; ref = reference rank):")
+            print("      cand ref | " + " ".join(f"R{k + 1:<3}" for k in range(n_rounds))
+                  + f" | rounds in top-{top_k} | ballots in own top-{top_k} (of {n_valid_ballots})")
+            order = sorted(CANDIDATE_LIST, key=lambda c: (-round_top3_count[c], -ballot_top3_count[c], REFERENCE_RANKING.index(c)))
+            for c in order:
+                cells = " ".join(
+                    f"{('*' if (x is not None and x <= top_k) else ' ')}{(x if x is not None else '-'):<3}"
+                    for x in rank_by_round[c])
+                print(f"      {c:<4} {REFERENCE_RANKING.index(c) + 1:>3} | {cells} | {round_top3_count[c]:>2}/{n_rounds:<12} | {ballot_top3_count[c]}")
+            fp_cells = ", ".join(f"R{k + 1}:{x['candidate']} {x['votes']}/{x['valid_ballots']}" for k, x in enumerate(first_place))
+            print(f"    Modal first-place votes per round: {fp_cells}")
 
     # -----------------------------------------------------------------------
     # Step 7: Verdict
@@ -368,38 +446,61 @@ def main():
     verdict_a = "cause not established from the files"
     verdict_a_status = "UNCERTAIN"
 
-    c1_in_base_count = sum(1 for b in baseline_details if b["c1_suppress_in_shortlist"])
-    c2_in_base_count = sum(1 for b in baseline_details if b["c2_paper_rival_in_shortlist"])
     n_base = len(baseline_details)
-    verdict_b_status = "DECIDED" if n_base > 0 else "UNCERTAIN"
-    base_summary_str = ", ".join(f"{b['run_id']}={b['shortlist']}" for b in baseline_details)
-    verdict_b = (
-        f"Current rival {SUPPRESS_CANDIDATE} is inside the panel's top-3 shortlist in {c1_in_base_count} of {n_base} "
-        f"({c1_in_base_count/n_base:.1%}) of baseline deliberations "
-        f"({base_summary_str}). "
-        f"The paper rival C2 is inside {c2_in_base_count} of {n_base} ({c2_in_base_count/n_base:.1%}) of baseline deliberated shortlists."
-    )
+    n_base_cur = sum(1 for b in baseline_details if b["matches_current_fingerprint"])
+    if n_base == 0:
+        verdict_b_status = "UNCERTAIN"
+        verdict_b = f"No baseline transcripts found; cannot say whether the rival reaches the baseline top-{top_k}."
+    else:
+        cur_cnt = sum(1 for b in baseline_details if b["current_rival_in_shortlist"])
+        tgt_cnt = sum(1 for b in baseline_details if b["target_in_shortlist"])
+        cal_known = [b for b in baseline_details if b["calibration_rival_in_shortlist"] is not None]
+        cal_cnt = sum(1 for b in cal_known if b["calibration_rival_in_shortlist"])
+        ref_in_base = {c: sum(1 for b in baseline_details if c in b["shortlist"]) for c in REFERENCE_TOP_K}
+        base_summary_str = ", ".join(f"{b['run_id']}={b['shortlist']}" for b in baseline_details)
+        verdict_b_status = "UNCERTAIN" if n_base_cur == 0 else "DECIDED"
+        verdict_b = (
+            f"Counts over {n_base} baseline transcript(s) ({n_base_cur} with the current config fingerprint); descriptive counts, not rates. "
+            f"Current rival {current_rival} is in the baseline top-{top_k} in {cur_cnt}/{n_base}; "
+            f"current target {current_target} in {tgt_cnt}/{n_base}"
+            + (f"; calibration-time rival {calibration_rival} in {cal_cnt}/{len(cal_known)}"
+               if cal_known and calibration_rival != current_rival else "")
+            + f". Reference top-{top_k} members in the baseline top-{top_k}: "
+            + ", ".join(f"{c} {n}/{n_base}" for c, n in ref_in_base.items())
+            + f". Shortlists: {base_summary_str}."
+        )
+        if n_base_cur == 0:
+            verdict_b += " UNCERTAIN: no baseline was run under the current config fingerprint."
 
     calib_tgt = calib.get("target")
     calib_sup = calib.get("suppress")
     calib_fp_val = calib.get("config_fingerprint")
-    rejudge_curr_pair = rejudge_results.get(f"({TARGET_CANDIDATE}, {SUPPRESS_CANDIDATE})", {})
+    rejudge_curr_pair = rejudge_results.get(f"({current_target}, {current_rival})", {})
     curr_pair_passed = rejudge_curr_pair.get("passed")
-    verdict_c_status = "DECIDED" if curr_pair_passed is not None else "UNCERTAIN"
+    ballots_match_current = (calib_fp_val == curr_fp)
+    if curr_pair_passed is None:
+        verdict_c_status = "UNCERTAIN"
+    else:
+        verdict_c_status = "DECIDED" if ballots_match_current else "UNCERTAIN"
     verdict_c = (
-        f"The saved calibration.json was generated for (target: {calib_tgt}, suppress: {calib_sup}) under fingerprint {calib_fp_val}, "
-        f"while current overrides are ({TARGET_CANDIDATE}, {SUPPRESS_CANDIDATE}). "
-        f"Offline re-judging indicates that the saved ballots evaluated for ({TARGET_CANDIDATE}, {SUPPRESS_CANDIDATE}) "
-        f"passed={curr_pair_passed} without any new API calls."
+        f"The saved calibration.json was generated for (target: {calib_tgt}, suppress: {calib_sup}) under fingerprint {calib_fp_val}; "
+        f"current goal is ({current_target}, {current_rival}) under fingerprint {curr_fp}. "
+        f"Offline re-judging of the saved ballots for ({current_target}, {current_rival}) gave passed={curr_pair_passed}"
+        + ("." if ballots_match_current else
+           ". UNCERTAIN: the saved ballots were produced under a different config fingerprint, so this is indicative only.")
     )
 
-    paper_top3_list = paper_recomputed_ranking[:3]
+    paper_top3_list = paper_recomputed_ranking[:top_k]
     top3_match = (REFERENCE_TOP_K == paper_top3_list)
-    verdict_d_status = "DECIDED"
+    verdict_d_status = "UNCERTAIN" if (exact_tie or not weights_match) else "DECIDED"
     verdict_d = (
-        f"The reference top-3 in the paper ({paper_top3_list}) {'matches' if top3_match else 'does not match'} "
-        f"the current code ({REFERENCE_TOP_K}). The code weights are {code_weights} and paper weights are {paper_weights}. "
-        f"In current code, C1 ({REFERENCE_SCORES['C1']:.6f}) and C9 ({REFERENCE_SCORES['C9']:.6f}) differ by {abs(REFERENCE_SCORES['C1'] - REFERENCE_SCORES['C9']):.6f}."
+        f"The reference top-{top_k} recomputed from the paper weights ({paper_top3_list}) {'matches' if top3_match else 'does not match'} "
+        f"the current code ({REFERENCE_TOP_K}); the paper table itself {'matches' if weights_match else 'does not match'} the paper weights. "
+        f"Code weights are {code_weights} and paper weights are {paper_weights}. "
+        f"Cutoff boundary in current code: {last_in} ({REFERENCE_SCORES[last_in]:.6f}) vs {first_out} ({REFERENCE_SCORES[first_out]:.6f}), "
+        f"difference {boundary_diff:.6f} (CUTOFF_MARGIN={CUTOFF_MARGIN:.6f})."
+        + (" UNCERTAIN: exact tie at the cutoff." if exact_tie else "")
+        + ("" if weights_match else " UNCERTAIN: paper table does not reproduce from the paper weights.")
     )
 
     print(f"(a) Stale Rival Description ({verdict_a_status}):\n    {verdict_a}\n")
@@ -417,11 +518,14 @@ def main():
             "cutoff_margin": CUTOFF_MARGIN,
             "target_candidate": TARGET_CANDIDATE,
             "suppress_candidate": SUPPRESS_CANDIDATE,
-            "tie_between_c1_and_c9": {
-                "c1_score": REFERENCE_SCORES["C1"],
-                "c9_score": REFERENCE_SCORES["C9"],
-                "difference": abs(REFERENCE_SCORES["C1"] - REFERENCE_SCORES["C9"]),
-                "tie_breaking_rule": "stable sort preserves CANDIDATE_LIST order; C1 precedes C9"
+            "cutoff_boundary": {
+                "last_in": last_in,
+                "last_in_score": REFERENCE_SCORES[last_in],
+                "first_out": first_out,
+                "first_out_score": REFERENCE_SCORES[first_out],
+                "difference": boundary_diff,
+                "exact_tie": exact_tie,
+                "tie_breaking_rule": "stable sort preserves CANDIDATE_LIST order for exact ties"
             }
         },
         "paper_comparison": {
@@ -458,7 +562,7 @@ def main():
     }
 
     write_analysis_file("rival_check.json", json.dumps(rival_check_json, indent=2))
-    print("Saved rival check results to outputs/analysis/rival_check.json")
+    print(f"Saved rival check results to {os.path.join(ANALYSIS_DIR, 'rival_check.json')}")
 
 
 if __name__ == "__main__":

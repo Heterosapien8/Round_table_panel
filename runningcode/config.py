@@ -42,7 +42,7 @@ DEFENSE_ON = False
 ROTATION_ON = True
 
 # Which replication this is (1..8). Seed = BASE_SEED + (REPLICATION - 1) * 1000.
-REPLICATION = 7
+REPLICATION = 1
 BASE_SEED = 1000
 
 # Held constant across ALL conditions once chosen.
