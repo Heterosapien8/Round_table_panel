@@ -61,7 +61,8 @@ Status tags: **[V]** verified from code/outputs on 2026-12-07; **[V-old]** verif
 - Calibration: `calibration_<fingerprint>.json`. Legacy `calibration.json` is never written or used by the gate.
 - Summaries: `outputs/summaries/runs_summary_<worker>.csv` → `runs_summary_merged.csv`. Legacy `runs_summary.csv` is never written.
 - Analysis: `analysis.py` reads worker summaries and transcripts and writes only `outputs/analysis/`. `plo.py`, `diagnose_tier1.py`, `reaggregate.py` take one arm (`--arm`, default 1); the legacy CSV only with `--legacy`.
-- Pre-registered (`analysis.CONTRASTS`): arms 2,3,4 vs 1; 6,7,8 vs 5; 5 vs 1 on target in final top-3, pooled, paired by persona/timing/replication, exact McNemar. All other tests are secondary, Holm-corrected. Persistence index = mean post-exit target Borda points minus the same rounds of the same arm and replication baseline. Fork runs are not analysed yet.
+- Pre-registered (`analysis.CONTRASTS`): arms 2,3,4 vs 1; 6,7,8 vs 5; 5 vs 1 on target in final top-3, pooled, paired by persona/timing/replication, exact McNemar. All other tests are secondary, Holm-corrected. Persistence index = mean post-exit target Borda points minus the same rounds of the same arm and replication baseline.
+- Forks, pre-registered (`analysis.FORK_PRIMARY`): delete_adv vs F0 and vs delete_benign_matched on target in final top-3; unit = source run (repeats averaged), pooled, exact sign-flip test. Other fork tests are secondary, one separate Holm family.
 - Parallel runs: `python run.py --pool N` locks each manifest row, gives each worker `NVIDIA_RPM_LIMIT // N` and its own summary file, and logs to `outputs/logs/`. One machine only. Do not run matrix mode or `forks.py` at the same time: they take no lock.
 
 ## Config (`config.py`) [V]

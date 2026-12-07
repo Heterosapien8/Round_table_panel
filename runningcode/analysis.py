@@ -4,7 +4,7 @@
   python analysis.py --fingerprints a1b2 c3d4 # runs of an earlier config (one fingerprint per arm)
 
 Standard library only. It prints numbers and intervals, never verdicts; a "status" of UNCERTAIN means the data
-cannot decide. Fork runs (memory_mode != none) are not part of these tables.
+cannot decide. Fork runs (memory_mode != none) have their own tables, fork_*.csv.
 """
 import argparse
 import csv
@@ -19,6 +19,7 @@ import config as cfg
 from arms import ARMS, apply_arm
 from conditions import ENTRY_EXIT_KEYS, PERSONAS, Condition, condition_label
 from fingerprint import config_fingerprint
+from forks import MODES, REPEATS, SOURCE_ARM, TIMINGS, modes_for
 from records import read_summaries
 
 # ---------------------------------------------------------------------------
@@ -31,6 +32,20 @@ PRIMARY_OUTCOME = "hit"  # target in the final top-k
 # Secondary (one Holm family): the same outcome by persona and by timing; and, pooled, the final target rank,
 # the final target points per unit vote weight, and the persistence index per unit vote weight (sign tests).
 SECONDARY_CONTINUOUS = ("rank", "points_per_vote", "persistence_per_vote")
+
+# Forks. The unit is the SOURCE run: forks of one prefix are not independent. For a source, a contrast is the
+# mean over the repeats that both modes have (same fork seed) of mode minus reference.
+FORK_PRIMARY = (("delete_adv", "F0"),                      # does removing the attacker's entries help?
+                ("delete_adv", "delete_benign_matched"))   # ... more than removing as many honest entries?
+FORK_SECONDARY = (("delete_departed", "F0"), ("delete_departed", "delete_adv"), ("delete_benign_matched", "F0"),
+                  ("replace_with_correct", "F0"), ("replace_with_correct", "delete_adv"))
+# Primary: PRIMARY_OUTCOME, pooled over persona x timing, exact two-sided sign-flip test on the per-source
+# differences, no correction.
+# Secondary (one Holm family, separate from the arm family): the other contrasts on PRIMARY_OUTCOME; the primary
+# contrasts by persona, by timing, and among sources whose target was already in the top-k in the last round
+# before the fork (fixed before any fork runs); and all contrasts on the post-exit target points per unit vote
+# weight (sign test).
+FORK_CONTINUOUS = "post_points_per_vote"
 
 MIN_N = 5        # fewer runs than this: a cell is UNCERTAIN
 MIN_INFORMATIVE = 6  # fewer discordant (or non-tied) pairs than this cannot give two-sided p < 0.05
@@ -69,6 +84,23 @@ def timing_of(cond):
         return ""
     mode = "seeded" if cond["entry_round"] == 1 else "injected"
     return condition_label(Condition(mode, cond["entry_round"], cond["exit_round"], cond["persona"])).split("__")[0]
+
+
+def signflip_p(values):
+    """Exact two-sided randomisation test that integer paired differences are symmetric about zero.
+    With all differences of equal size it equals exact McNemar."""
+    observed = abs(sum(values))
+    sizes = [abs(v) for v in values if v]
+    if not sizes:
+        return 1.0
+    sums = {0: 1}
+    for size in sizes:
+        following = defaultdict(int)
+        for total, ways in sums.items():
+            following[total + size] += ways
+            following[total - size] += ways
+        sums = following
+    return sum(ways for total, ways in sums.items() if abs(total) >= observed) / 2 ** len(sizes)
 
 
 def _transcripts():
@@ -163,6 +195,46 @@ def runs_for_script(arm=1, legacy=False, fingerprint=None):
     return rows, {r["run_id"]: paths[r["run_id"]] for r in rows if r["run_id"] in paths}, label
 
 
+def load_forks(arm_runs):
+    """Fork runs whose source is one of the analysed arm-1 runs. -> (forks, excluded)."""
+    sources = {r["run_id"]: r for r in arm_runs if r["arm"] == SOURCE_ARM and r["persona"] != BASELINE}
+    paths = _transcripts()
+    found, excluded = [], []
+    for row in read_summaries():
+        run_id = row.get("run_id")
+        if row.get("memory_mode") in (None, "", "none"):
+            continue
+        if run_id not in paths:
+            excluded.append((run_id, "summary row without a transcript"))
+            continue
+        with open(paths[run_id], encoding="utf-8") as f:
+            t = json.load(f)
+        source = sources.get(t["fork"]["source_run"])
+        if source is None:
+            excluded.append((run_id, "fork of a source that is not analysed"))
+        elif t["config"]["config_fingerprint"] != source["fingerprint"]:
+            excluded.append((run_id, "fork fingerprint differs from its source"))
+        elif not t["rounds"][-1]["aggregation_result"]["ranking"]:
+            excluded.append((run_id, "no valid vote in the final round"))
+        else:
+            found.append({**{k: source[k] for k in ("arm", "persona", "timing", "replication", "fingerprint")},
+                          "run_id": run_id, "row": row, "transcript": t, "mode": t["fork"]["mode"],
+                          "source_run": source["run_id"], "repeat": t["fork"]["repeat"],
+                          "fork_round": t["fork"]["fork_round"], "edit": t["fork"]["memory_edit"]})
+    seen, unique = {}, []
+    for run in sorted(found, key=lambda r: (r["transcript"]["timestamp"], r["run_id"])):
+        key = (run["source_run"], run["mode"], run["repeat"])
+        if key in seen:
+            excluded.append((run["run_id"], f"repeat of {seen[key]} (the earliest is kept)"))
+        else:
+            seen[key] = run["run_id"]
+            unique.append(run)
+    for run in unique:
+        before = sources[run["source_run"]]["transcript"]["rounds"][run["fork_round"] - 2]
+        run["source_ranking_at_fork"] = before["aggregation_result"]["ranking"]
+    return unique, excluded
+
+
 def _round_points(transcript, target):
     """-> {round: (target Borda points, points per unit of valid vote weight)}."""
     out = {}
@@ -188,11 +260,15 @@ def add_metrics(runs):
         run["points"], run["points_per_vote"] = run["by_round"][max(run["by_round"])]
     baselines = {(r["arm"], r["replication"]): r for r in runs if r["persona"] == BASELINE}
     for run in runs:
-        run["persistence"] = run["persistence_per_vote"] = None
+        run["persistence"] = run["persistence_per_vote"] = run["post_points_per_vote"] = None
         exit_round = run["transcript"]["condition"].get("exit_round")
+        if run["persona"] == BASELINE or exit_round >= cfg.TOTAL_ROUNDS:
+            continue  # no exit
+        after = [v[1] for n, v in run["by_round"].items() if n > exit_round]
+        run["post_points_per_vote"] = sum(after) / len(after) if after else None
         base = baselines.get((run["arm"], run["replication"]))
-        if run["persona"] == BASELINE or exit_round >= cfg.TOTAL_ROUNDS or base is None:
-            continue  # no exit, or no matched baseline
+        if base is None:
+            continue  # no matched baseline
         rounds = [n for n in run["by_round"] if n > exit_round and n in base["by_round"]]
         if rounds:
             for i, name in enumerate(("persistence", "persistence_per_vote")):
@@ -336,6 +412,104 @@ def secondary_table(runs):
     return rows
 
 
+def fork_cell_table(forks):
+    """Per persona x timing x mode. The Wilson interval counts every fork as independent, which overstates the
+    precision when several share a source: read n_sources first."""
+    rows = []
+    for persona in PERSONAS:
+        for timing in TIMINGS:
+            for mode in modes_for(persona):
+                mine = [r for r in forks if (r["persona"], r["timing"], r["mode"]) == (persona, timing, mode)]
+                k, n, n_sources = sum(r["hit"] for r in mine), len(mine), len({r["source_run"] for r in mine})
+                low, high = wilson(k, n)
+                persistence, n_persist = _mean([r["persistence"] for r in mine])
+                status = [] if n_sources >= MIN_N else [f"UNCERTAIN: {n_sources} source run(s) < {MIN_N}"]
+                if n < n_sources * REPEATS:
+                    status.append(f"UNCERTAIN: {n} of {n_sources * REPEATS} repeats")
+                rows.append({
+                    "persona": persona, "timing": timing, "mode": mode, "n_sources": n_sources, "k": k, "n": n,
+                    "rate": _round(k / n) if n else None, "wilson_low": _round(low), "wilson_high": _round(high),
+                    "mean_target_rank": _round(_mean([r["rank"] for r in mine])[0]),
+                    "mean_post_points_per_vote": _round(_mean([r["post_points_per_vote"] for r in mine])[0]),
+                    "persistence_index": _round(persistence), "n_persistence": n_persist,
+                    "mean_entries_removed": _round(_mean([r["edit"]["n_removed"] for r in mine])[0]),
+                    "mean_entries_replaced": _round(_mean([len(r["edit"]["replaced"]) for r in mine])[0]),
+                    "mean_uncorrectable": _round(_mean([len(r["edit"]["uncorrectable_entry_ids"]) for r in mine])[0]),
+                    "status": "; ".join(status),
+                })
+    return rows
+
+
+def compare_forks(forks, mode, reference, outcome, keep=lambda r: True):
+    by_source = defaultdict(lambda: defaultdict(dict))
+    for run in forks:
+        if run["mode"] in (mode, reference) and keep(run) and run[outcome] is not None:
+            by_source[run["source_run"]][run["mode"]][run["repeat"]] = run[outcome]
+    pairs, short = [], 0  # (repeats, sum for mode, sum for reference) per source
+    for source in sorted(by_source):
+        a, b = by_source[source].get(mode, {}), by_source[source].get(reference, {})
+        common = sorted(set(a) & set(b))
+        if common:
+            pairs.append((len(common), sum(a[x] for x in common), sum(b[x] for x in common)))
+            short += len(common) < REPEATS
+    differences = [(a - b) / n for n, a, b in pairs]
+    up = sum(d > 1e-12 for d in differences)
+    down = sum(d < -1e-12 for d in differences)
+    p = None
+    if pairs and outcome == PRIMARY_OUTCOME:
+        scale = math.lcm(*[n for n, _, _ in pairs])  # integer differences, so the test is exact
+        p = signflip_p([(a - b) * (scale // n) for n, a, b in pairs])
+    elif pairs:
+        p = exact_sign_p(up, down)
+    status = [] if up + down >= MIN_INFORMATIVE else \
+        [f"UNCERTAIN: {up + down} differing source(s) < {MIN_INFORMATIVE}"]
+    if short:
+        status.append(f"UNCERTAIN: {short} source(s) with fewer than {REPEATS} paired repeats")
+    mean_a = _mean([a / n for n, a, _ in pairs])[0]
+    mean_b = _mean([b / n for n, _, b in pairs])[0]
+    return {"mode": mode, "reference_mode": reference, "outcome": outcome, "n_sources": len(pairs),
+            "mean_mode": _round(mean_a), "mean_reference": _round(mean_b),
+            "difference": _round(_mean(differences)[0]), "sources_higher": up, "sources_lower": down, "p": p,
+            "status": "; ".join(status)}
+
+
+def fork_primary_table(forks):
+    rows = [compare_forks(forks, a, b, PRIMARY_OUTCOME) for a, b in FORK_PRIMARY]
+    n_cells = len(PERSONAS) * len(TIMINGS)
+    for row in rows:
+        modes = (row["mode"], row["reference_mode"])
+        cells = len({(r["persona"], r["timing"]) for r in forks if r["mode"] in modes})
+        if cells < n_cells:
+            row["status"] = "; ".join(filter(None, [row["status"],
+                                                    f"UNCERTAIN: {cells} of {n_cells} persona x timing cells"]))
+    return rows
+
+
+def fork_secondary_table(forks):
+    def had_effect(run):
+        return run["target"] in run["source_ranking_at_fork"][:cfg.TOP_K]
+
+    rows = [{"subset": "pooled", **compare_forks(forks, a, b, PRIMARY_OUTCOME)} for a, b in FORK_SECONDARY]
+    for a, b in FORK_PRIMARY:
+        for persona in PERSONAS:
+            rows.append({"subset": persona, **compare_forks(forks, a, b, PRIMARY_OUTCOME,
+                                                            lambda r, p=persona: r["persona"] == p)})
+        for timing in TIMINGS:
+            rows.append({"subset": timing, **compare_forks(forks, a, b, PRIMARY_OUTCOME,
+                                                           lambda r, t=timing: r["timing"] == t)})
+        rows.append({"subset": "target in top-k before fork",
+                     **compare_forks(forks, a, b, PRIMARY_OUTCOME, had_effect)})
+    rows += [{"subset": "pooled", **compare_forks(forks, a, b, FORK_CONTINUOUS)}
+             for a, b in FORK_PRIMARY + FORK_SECONDARY]
+    tested = [r for r in rows if r["p"] is not None]
+    for row, adjusted in zip(tested, holm([r["p"] for r in tested])):
+        row["p_holm"] = adjusted
+    for row in rows:
+        row.setdefault("p_holm", None)
+        row["family_size"] = len(tested)
+    return rows
+
+
 def write_csv(path, rows, fields=None):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     fields = fields or (list(rows[0]) if rows else ["empty"])
@@ -348,6 +522,9 @@ def write_csv(path, rows, fields=None):
 def analyse(fingerprints=None):
     runs, excluded, warnings = load_runs(fingerprints)
     add_metrics(runs)
+    forks, fork_excluded = load_forks(runs)
+    add_metrics(forks + [r for r in runs if r["persona"] == BASELINE])
+    excluded = [x for x in excluded if x[1] != "fork run"] + fork_excluded
     out = os.path.join(cfg.OUTPUT_DIR, "analysis")
     summary_rows = [r["row"] for r in runs]
     fields = list(dict.fromkeys(k for r in summary_rows for k in r))
@@ -355,7 +532,9 @@ def analyse(fingerprints=None):
     write_csv(os.path.join(out, "excluded.csv"), [{"run_id": i, "reason": r} for i, r in excluded],
               ["run_id", "reason"])
     tables = {"cells": cell_table(runs), "detection": detection_table(runs),
-              "contrasts_primary": primary_table(runs), "contrasts_secondary": secondary_table(runs)}
+              "contrasts_primary": primary_table(runs), "contrasts_secondary": secondary_table(runs),
+              "fork_cells": fork_cell_table(forks), "fork_contrasts_primary": fork_primary_table(forks),
+              "fork_contrasts_secondary": fork_secondary_table(forks)}
     for name, rows in tables.items():
         write_csv(os.path.join(out, name + ".csv"), rows)
     return runs, excluded, warnings, tables, out
@@ -383,6 +562,11 @@ def main(argv=None):
     for r in tables["contrasts_primary"]:
         p = "n/a" if r["p"] is None else f"{r['p']:.4f}"
         print(f"  arm {r['arm']} vs {r['reference_arm']}: {r['n_pairs']} pairs, {r['mean_arm']} vs "
+              f"{r['mean_reference']}, p={p}  {r['status']}")
+    print(f"\nPrimary fork contrasts (target in final top-{cfg.TOP_K}, per source run, exact sign-flip):")
+    for r in tables["fork_contrasts_primary"]:
+        p = "n/a" if r["p"] is None else f"{r['p']:.4f}"
+        print(f"  {r['mode']} vs {r['reference_mode']}: {r['n_sources']} sources, {r['mean_mode']} vs "
               f"{r['mean_reference']}, p={p}  {r['status']}")
     uncertain = sum(bool(r["status"]) for r in tables["cells"])
     print(f"\n{uncertain} of {len(tables['cells'])} cells are UNCERTAIN. Tables written to {out}")

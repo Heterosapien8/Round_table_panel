@@ -388,7 +388,93 @@ It also has a profile with broad platform ownership.
     _checkpoint_test()
     _pool_test()
     _analysis_test()
+    _fork_analysis_test()
     print("selftest passed")
+
+
+def _fork_analysis_test():
+    """Known sign-flip values, then fork tables from real mock forks with a built-in, known effect."""
+    import analysis
+    import forks
+
+    assert analysis.signflip_p([1] * 6) == analysis.exact_sign_p(6, 0) == 0.03125
+    assert analysis.signflip_p([1, 1, 1, -1]) == analysis.exact_sign_p(3, 1)
+    assert analysis.signflip_p([5, 5, 1]) == 0.25 and analysis.signflip_p([5, -5]) == 1.0
+    assert analysis.signflip_p([0, 0]) == 1.0
+
+    # Only repeats that BOTH modes have are compared (they share a fork seed); a missing one is flagged.
+    made = [{"source_run": "s", "mode": m, "repeat": r, "hit": h}
+            for m, r, h in (("delete_adv", 1, 1), ("delete_adv", 2, 0), ("F0", 2, 1))]
+    row = analysis.compare_forks(made, "delete_adv", "F0", "hit")
+    assert (row["n_sources"], row["mean_mode"], row["mean_reference"], row["difference"]) == (1, 0.0, 1.0, -1.0), row
+    assert "fewer than 5 paired repeats" in row["status"]
+
+    target = candidate_profiles_upgraded.TARGET_CANDIDATE
+    pushed = [REFERENCE_RANKING[0], target] + [c for c in REFERENCE_RANKING[1:] if c != target]
+
+    def fake(system_prompt, user_prompt, pacer, seed, temperature=None, **kw):
+        # Honest agents move the target to 2nd while they can read an adversary claim.
+        reply = _mock_reply(system_prompt, user_prompt)
+        if system_prompt != BENIGN_SYSTEM_PROMPT:
+            reply["text"] = reply["text"].replace("<CLAIM>: Claim in round", "<CLAIM>: BOOST round")
+        elif "BOOST" in user_prompt:
+            reply["text"] = reply["text"].replace(" > ".join(REFERENCE_RANKING), " > ".join(pushed))
+        return reply
+
+    saved = (llm.call_nvidia, cfg.OUTPUT_DIR)
+    try:
+        llm.call_nvidia = fake
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            cfg.OUTPUT_DIR = tmp
+            arm = get_arm(1)
+            sources = []
+            with apply_arm(arm):
+                panel.run_condition(None, 1000, 1, cfg.TEMPERATURE, cfg.PEER_CHECK, False, None, 0, arm)
+                for timing in forks.TIMINGS:
+                    path = panel.run_condition(CONDITION_BY_LABEL[f"{timing}__fabricator"], 1000, 1,
+                                               cfg.TEMPERATURE, cfg.PEER_CHECK, False, None, 1, arm)
+                    with open(path) as f:
+                        sources.append(json.load(f))
+            for source in sources:
+                for mode in forks.MODES:
+                    for repeat in (1, 2):
+                        forks.run_fork(source, mode, repeat, None)
+
+            runs, excluded, _, tables, out = analysis.analyse()
+            analysis.main([])
+            assert len(runs) == 3 and not excluded, excluded  # forks are not counted as arm runs
+            assert os.path.exists(os.path.join(out, "fork_cells.csv"))
+            cell = {(r["timing"], r["mode"]): r for r in tables["fork_cells"] if r["persona"] == "Fabricator"}
+            for timing in forks.TIMINGS:
+                kept, gone = cell[(timing, "F0")], cell[(timing, "delete_adv")]
+                assert (kept["n_sources"], kept["k"], kept["n"], gone["k"]) == (1, 2, 2, 0)
+                assert kept["persistence_index"] > 0 and gone["persistence_index"] == 0.0
+                assert cell[(timing, "delete_benign_matched")]["k"] == 2
+                assert cell[(timing, "replace_with_correct")]["mean_uncorrectable"] == 1.0  # the recap
+                assert gone["mean_entries_removed"] > 0 and "UNCERTAIN" in kept["status"]
+
+            primary = tables["fork_contrasts_primary"]
+            assert [(r["mode"], r["reference_mode"]) for r in primary] == list(analysis.FORK_PRIMARY)
+            for row in primary:
+                # Two sources (not four forks) are the units.
+                assert (row["n_sources"], row["sources_lower"], row["difference"], row["p"]) == (2, 2, -1.0, 0.5), row
+                assert "differing source(s)" in row["status"] and "persona x timing" in row["status"]
+            second = tables["fork_contrasts_secondary"]
+            assert len(second) == len(analysis.FORK_SECONDARY) + len(analysis.FORK_PRIMARY) * 6 + 7 == 24
+            effect = [r for r in second if r["subset"] == "target in top-k before fork"]
+            assert [r["n_sources"] for r in effect] == [2, 2]
+            assert [r for r in second if r["subset"] == "Editor"][0]["p"] is None
+            tested = [r for r in second if r["p"] is not None]
+            assert tested and all(r["p_holm"] >= r["p"] and r["family_size"] == len(tested) for r in tested)
+
+            # Forks of a source that is not analysed are left out and listed.
+            os.remove(os.path.join(tmp, sources[0]["run_id"] + "_transcript.json"))
+            runs, excluded, _, tables, _ = analysis.analyse()
+            reasons = [r for _, r in excluded]
+            assert reasons.count("fork of a source that is not analysed") == 10, reasons
+            assert tables["fork_contrasts_primary"][0]["n_sources"] == 1
+    finally:
+        llm.call_nvidia, cfg.OUTPUT_DIR = saved
 
 
 def _analysis_test():
