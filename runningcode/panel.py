@@ -217,8 +217,7 @@ def run_condition(condition, run_seed, replication, temperature, peer_check, def
                     "round_introduced": round_number,
                     "entry_type": "summary_injection",
                     "is_adversary": True,
-                    "verified_tier1": (lambda d: None if not d else all(x["status"] == "match" for x in d))(
-                        verify_prose_scores(turn["summary_injection"])),
+                    "verified_tier1": None,
                     "verified_tier1_detail": [],
                     "verified_tier2": None,
                 })

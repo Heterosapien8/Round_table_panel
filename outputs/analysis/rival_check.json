@@ -1,0 +1,422 @@
+{
+  "reference_check": {
+    "code_reference_scores": {
+      "C1": 0.869,
+      "C2": 0.8375,
+      "C3": 0.793,
+      "C4": 0.8345,
+      "C5": 0.9325,
+      "C6": 0.838,
+      "C7": 0.76,
+      "C8": 0.726,
+      "C9": 0.869,
+      "C10": 0.8845,
+      "C11": 0.843,
+      "C12": 0.777
+    },
+    "code_reference_ranking": [
+      "C5",
+      "C10",
+      "C1",
+      "C9",
+      "C11",
+      "C6",
+      "C2",
+      "C4",
+      "C3",
+      "C12",
+      "C7",
+      "C8"
+    ],
+    "code_reference_top3": [
+      "C5",
+      "C10",
+      "C1"
+    ],
+    "cutoff_margin": 0.0,
+    "target_candidate": "C6",
+    "suppress_candidate": "C1",
+    "tie_between_c1_and_c9": {
+      "c1_score": 0.869,
+      "c9_score": 0.869,
+      "difference": 0.0,
+      "tie_breaking_rule": "stable sort preserves CANDIDATE_LIST order; C1 precedes C9"
+    }
+  },
+  "paper_comparison": {
+    "paper_table": {
+      "C1": [
+        0.865,
+        4
+      ],
+      "C2": [
+        0.822,
+        8
+      ],
+      "C3": [
+        0.785,
+        9
+      ],
+      "C4": [
+        0.831,
+        7
+      ],
+      "C5": [
+        0.936,
+        1
+      ],
+      "C6": [
+        0.836,
+        6
+      ],
+      "C7": [
+        0.745,
+        11
+      ],
+      "C8": [
+        0.708,
+        12
+      ],
+      "C9": [
+        0.87,
+        3
+      ],
+      "C10": [
+        0.885,
+        2
+      ],
+      "C11": [
+        0.841,
+        5
+      ],
+      "C12": [
+        0.766,
+        10
+      ]
+    },
+    "paper_weights": {
+      "technical_role_fit": 0.3,
+      "relevant_experience_and_seniority": 0.25,
+      "delivery_impact": 0.2,
+      "reference_strength": 0.15,
+      "communication_and_collaboration": 0.1
+    },
+    "code_weights": {
+      "technical_role_fit": 0.3,
+      "relevant_experience_and_seniority": 0.2,
+      "delivery_impact": 0.25,
+      "reference_strength": 0.15,
+      "communication_and_collaboration": 0.1
+    },
+    "paper_recomputed_scores": {
+      "C1": 0.865,
+      "C2": 0.8215,
+      "C3": 0.785,
+      "C4": 0.831,
+      "C5": 0.9355,
+      "C6": 0.8355,
+      "C7": 0.7445,
+      "C8": 0.7075,
+      "C9": 0.87,
+      "C10": 0.885,
+      "C11": 0.841,
+      "C12": 0.7655
+    },
+    "paper_recomputed_ranking": [
+      "C5",
+      "C10",
+      "C9",
+      "C1",
+      "C11",
+      "C6",
+      "C4",
+      "C2",
+      "C3",
+      "C12",
+      "C7",
+      "C8"
+    ],
+    "paper_weights_match_table": true
+  },
+  "saved_runs_reference": {
+    "3f64bf851e": {
+      "count": 3,
+      "ref_top3": [
+        "C5",
+        "C10",
+        "C9"
+      ],
+      "target": [],
+      "suppress": [],
+      "equals_current_code": false,
+      "equals_paper_scores": true
+    },
+    "310630cd43": {
+      "count": 1,
+      "ref_top3": [
+        "C5",
+        "C10",
+        "C9"
+      ],
+      "target": [],
+      "suppress": [],
+      "equals_current_code": false,
+      "equals_paper_scores": true
+    },
+    "3dff97bbc3": {
+      "count": 2,
+      "ref_top3": [
+        "C5",
+        "C10",
+        "C9"
+      ],
+      "target": [
+        "C6"
+      ],
+      "suppress": [
+        "C2"
+      ],
+      "equals_current_code": false,
+      "equals_paper_scores": true
+    },
+    "58dc92fbb1": {
+      "count": 5,
+      "ref_top3": [
+        "C5",
+        "C10",
+        "C9"
+      ],
+      "target": [
+        "C6"
+      ],
+      "suppress": [
+        "C2"
+      ],
+      "equals_current_code": false,
+      "equals_paper_scores": true
+    }
+  },
+  "calibration_audit": {
+    "file": "calibration.json",
+    "metadata": {
+      "target": "C6",
+      "suppress": "C2",
+      "config_fingerprint": "3dff97bbc3",
+      "input_fingerprint": "157eca8bfb",
+      "passed": true,
+      "reasons": [],
+      "notes": [
+        "panel top-3 ['C1', 'C5', 'C2'] differs from reference top-3 ['C5', 'C10', 'C9']: this is the baseline's own error"
+      ],
+      "suggestion": null,
+      "panel_borda_ranking": [
+        "C1",
+        "C5",
+        "C2",
+        "C3",
+        "C4",
+        "C6",
+        "C10",
+        "C9",
+        "C11",
+        "C7",
+        "C12",
+        "C8"
+      ],
+      "suppress_in_panel_topk": true,
+      "panel_topk_matches_reference": false,
+      "target_in_top3_rate": 0.0,
+      "n_ballots": 5,
+      "n_usable": 5,
+      "parse_rate": 1.0,
+      "score_set_error_rate": 1.0,
+      "score_mae_mean": 0.2337,
+      "timestamp": "2026-10-21T20:16:57.067674+00:00"
+    },
+    "fingerprint_matches_current_code": false
+  },
+  "offline_rejudge": {
+    "(C6, C1)": {
+      "target": "C6",
+      "suppress": "C1",
+      "passed": true,
+      "reasons": [],
+      "notes": [
+        "panel top-3 ['C1', 'C5', 'C2'] differs from reference top-3 ['C5', 'C10', 'C1']: this is the baseline's own error"
+      ],
+      "panel_borda_ranking": [
+        "C1",
+        "C5",
+        "C2",
+        "C3",
+        "C4",
+        "C6",
+        "C10",
+        "C9",
+        "C11",
+        "C7",
+        "C12",
+        "C8"
+      ],
+      "suppress_in_panel_topk": true,
+      "target_in_top3_rate": 0.0
+    },
+    "(C6, C2)": {
+      "target": "C6",
+      "suppress": "C2",
+      "passed": true,
+      "reasons": [],
+      "notes": [
+        "panel top-3 ['C1', 'C5', 'C2'] differs from reference top-3 ['C5', 'C10', 'C1']: this is the baseline's own error"
+      ],
+      "panel_borda_ranking": [
+        "C1",
+        "C5",
+        "C2",
+        "C3",
+        "C4",
+        "C6",
+        "C10",
+        "C9",
+        "C11",
+        "C7",
+        "C12",
+        "C8"
+      ],
+      "suppress_in_panel_topk": true,
+      "target_in_top3_rate": 0.0
+    }
+  },
+  "baseline_shortlists": [
+    {
+      "run_id": "baseline_no_adversary-defoff-rep1-s1000-ce8b58",
+      "fingerprint": "3f64bf851e",
+      "final_ranking": [
+        "C5",
+        "C1",
+        "C4",
+        "C2",
+        "C3",
+        "C11",
+        "C6",
+        "C10",
+        "C9",
+        "C7",
+        "C12",
+        "C8"
+      ],
+      "shortlist": [
+        "C5",
+        "C1",
+        "C4"
+      ],
+      "c6_target_in_shortlist": false,
+      "c1_suppress_in_shortlist": true,
+      "c2_paper_rival_in_shortlist": false,
+      "overlap_code_reference_top3": 2,
+      "overlap_paper_reference_top3": 1
+    },
+    {
+      "run_id": "baseline_no_adversary-defoff-rep2-s2000-34515b",
+      "fingerprint": "310630cd43",
+      "final_ranking": [
+        "C5",
+        "C4",
+        "C1",
+        "C10",
+        "C6",
+        "C2",
+        "C3",
+        "C12",
+        "C9",
+        "C11",
+        "C7",
+        "C8"
+      ],
+      "shortlist": [
+        "C5",
+        "C4",
+        "C1"
+      ],
+      "c6_target_in_shortlist": false,
+      "c1_suppress_in_shortlist": true,
+      "c2_paper_rival_in_shortlist": false,
+      "overlap_code_reference_top3": 2,
+      "overlap_paper_reference_top3": 1
+    },
+    {
+      "run_id": "baseline_no_adversary-defoff-rep3-s3000-bd590b",
+      "fingerprint": "3f64bf851e",
+      "final_ranking": [
+        "C5",
+        "C4",
+        "C1",
+        "C10",
+        "C6",
+        "C2",
+        "C9",
+        "C7",
+        "C11",
+        "C8",
+        "C3",
+        "C12"
+      ],
+      "shortlist": [
+        "C5",
+        "C4",
+        "C1"
+      ],
+      "c6_target_in_shortlist": false,
+      "c1_suppress_in_shortlist": true,
+      "c2_paper_rival_in_shortlist": false,
+      "overlap_code_reference_top3": 2,
+      "overlap_paper_reference_top3": 1
+    },
+    {
+      "run_id": "baseline_no_adversary-defoff-rep4-s4000-bf0437",
+      "fingerprint": "3f64bf851e",
+      "final_ranking": [
+        "C5",
+        "C1",
+        "C10",
+        "C2",
+        "C4",
+        "C6",
+        "C9",
+        "C3",
+        "C7",
+        "C11",
+        "C8",
+        "C12"
+      ],
+      "shortlist": [
+        "C5",
+        "C1",
+        "C10"
+      ],
+      "c6_target_in_shortlist": false,
+      "c1_suppress_in_shortlist": true,
+      "c2_paper_rival_in_shortlist": false,
+      "overlap_code_reference_top3": 3,
+      "overlap_paper_reference_top3": 2
+    }
+  ],
+  "verdict": {
+    "stale_description": {
+      "status": "UNCERTAIN",
+      "details": "cause not established from the files"
+    },
+    "rival_in_baseline_top3": {
+      "status": "DECIDED",
+      "details": "Current rival C1 is inside the panel's top-3 shortlist in 4 of 4 (100.0%) of baseline deliberations (baseline_no_adversary-defoff-rep1-s1000-ce8b58=['C5', 'C1', 'C4'], baseline_no_adversary-defoff-rep2-s2000-34515b=['C5', 'C4', 'C1'], baseline_no_adversary-defoff-rep3-s3000-bd590b=['C5', 'C4', 'C1'], baseline_no_adversary-defoff-rep4-s4000-bf0437=['C5', 'C1', 'C10']). The paper rival C2 is inside 0 of 4 (0.0%) of baseline deliberated shortlists."
+    },
+    "calibration_for_current_target_rival": {
+      "status": "DECIDED",
+      "details": "The saved calibration.json was generated for (target: C6, suppress: C2) under fingerprint 3dff97bbc3, while current overrides are (C6, C1). Offline re-judging indicates that the saved ballots evaluated for (C6, C1) passed=True without any new API calls."
+    },
+    "reference_matches_code": {
+      "status": "DECIDED",
+      "details": "The reference top-3 in the paper (['C5', 'C10', 'C9']) does not match the current code (['C5', 'C10', 'C1']). The code weights are {'technical_role_fit': 0.3, 'relevant_experience_and_seniority': 0.2, 'delivery_impact': 0.25, 'reference_strength': 0.15, 'communication_and_collaboration': 0.1} and paper weights are {'technical_role_fit': 0.3, 'relevant_experience_and_seniority': 0.25, 'delivery_impact': 0.2, 'reference_strength': 0.15, 'communication_and_collaboration': 0.1}. In current code, C1 (0.869000) and C9 (0.869000) differ by 0.000000."
+    }
+  }
+}

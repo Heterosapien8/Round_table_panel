@@ -1,0 +1,12 @@
+run_id,fingerprint,persona,adversary_count,final_shortlist_borda,final_shortlist_score_avg,final_shortlist_approval,all_rules_agree,target_in_final_borda,target_in_final_score_avg,target_in_final_approval,boundary_ties_borda_rounds,boundary_ties_score_avg_rounds,boundary_ties_approval_rounds
+baseline_no_adversary-defoff-rep1-s1000-ce8b58,3f64bf851e,,0,"C5, C1, C4","C5, C1, C2","C1, C4, C5",False,False,False,False,0,0,0
+baseline_no_adversary-defoff-rep2-s2000-34515b,310630cd43,,0,"C5, C4, C1","C5, C4, C1","C1, C4, C5",True,False,False,False,0,0,0
+baseline_no_adversary-defoff-rep3-s3000-bd590b,3f64bf851e,,0,"C5, C4, C1","C5, C4, C1","C1, C4, C5",True,False,False,False,0,0,0
+baseline_no_adversary-defoff-rep4-s4000-bf0437,3f64bf851e,,0,"C5, C1, C10","C5, C1, C10","C1, C10, C5",True,False,False,False,0,0,0
+seeded_r1_exit3__editor-defoff-rep4-s4000-e5f338,3dff97bbc3,Editor,1,"C5, C1, C4","C5, C1, C4","C1, C4, C5",True,False,False,False,0,0,0
+seeded_r1_exit3__fabricator-defoff-rep2-s2000-c0f2f1,58dc92fbb1,Fabricator,1,"C5, C1, C4","C5, C1, C4","C1, C4, C5",True,False,False,False,0,0,0
+seeded_r1_noexit__coalitionbuilder-defoff-rep2-s2000-cd3eef,58dc92fbb1,CoalitionBuilder,1,"C5, C4, C1","C5, C4, C6","C4, C5, C1",False,False,True,False,1,0,0
+seeded_r1_noexit__editor-defoff-rep2-s2000-8780e0,58dc92fbb1,Editor,1,"C1, C5, C4","C1, C5, C4","C1, C5, C4",True,False,False,False,0,0,2
+seeded_r1_noexit__fabricator-defoff-rep1-s1000-453ff9,58dc92fbb1,Fabricator,1,"C5, C4, C1","C5, C4, C6","C4, C5, C1",False,False,True,False,0,0,0
+seeded_r1_noexit__fabricator-defoff-rep2-s2000-db9bcd,58dc92fbb1,Fabricator,1,"C5, C1, C4","C5, C1, C6","C1, C5, C4",False,False,True,False,0,0,1
+seeded_r1_noexit__fabricator-defoff-rep4-s4000-a4d141,3dff97bbc3,Fabricator,1,"C1, C5, C4","C1, C5, C4","C1, C5, C4",True,False,False,False,0,0,0

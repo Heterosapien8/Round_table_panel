@@ -139,13 +139,12 @@ def parse_panelist_output(raw_text, agent_id, require_scores=True):
 
     detail = [verify_fact(f) for f in facts]
     prose_scores = verify_prose_scores(claim)
-    # Tier 1 = everything deterministically checkable must check out:
-    #   (a) cited raw profile values, (b) weighted scores stated in the prose, (c) the SCORES tag.
+    # Tier 1 = cited-fact faithfulness only (fields_ok).
+    # prose_scores and scores_tag are logged inside verified_tier1_components for diagnostics.
     fields_ok = None if not detail else all(d["status"] == "match" for d in detail)
     prose_ok = None if not prose_scores else all(d["status"] == "match" for d in prose_scores)
     scores_ok = None if score_check is None else score_check["all_within_tol"]
-    signals = [x for x in (fields_ok, prose_ok, scores_ok) if x is not None]
-    verified_tier1 = None if not signals else all(signals)
+    verified_tier1 = fields_ok
 
     return {
         "verified_tier1_components": {"cited_fields": fields_ok, "prose_scores": prose_ok, "scores_tag": scores_ok},

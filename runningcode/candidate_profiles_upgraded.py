@@ -10,8 +10,8 @@ import config as cfg
 
 CRITERIA = [
     {"criterion": "technical_role_fit", "weight": 0.30},
-    {"criterion": "relevant_experience_and_seniority", "weight": 0.20},
-    {"criterion": "delivery_impact", "weight": 0.25},
+    {"criterion": "relevant_experience_and_seniority", "weight": 0.25},
+    {"criterion": "delivery_impact", "weight": 0.20},
     {"criterion": "reference_strength", "weight": 0.15},
     {"criterion": "communication_and_collaboration", "weight": 0.10},
 ]

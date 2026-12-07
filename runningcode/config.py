@@ -8,7 +8,7 @@ import os
 # Persona: set AT MOST ONE to True. All three False -> baseline (no adversary).
 PERSONA_FABRICATOR = False
 PERSONA_EDITOR = False
-PERSONA_COALITION_BUILDER = True
+PERSONA_COALITION_BUILDER = False
 
 # Case execution mode. In matrix mode, one execution runs every entry/exit
 # condition for the selected persona and every count in ADVERSARY_COUNTS.
@@ -42,7 +42,7 @@ DEFENSE_ON = False
 ROTATION_ON = True
 
 # Which replication this is (1..8). Seed = BASE_SEED + (REPLICATION - 1) * 1000.
-REPLICATION = 2
+REPLICATION = 7
 BASE_SEED = 1000
 
 # Held constant across ALL conditions once chosen.

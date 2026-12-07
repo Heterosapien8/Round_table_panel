@@ -1,0 +1,15 @@
+scope,component,n_turns_true,n_turns_false,n_turns_none,pass_rate,fail_rate
+FINAL,cited_fields,13,8,9,0.43333333333333335,0.26666666666666666
+FINAL,prose_scores,0,0,30,0.0,0.0
+FINAL,scores_tag,0,30,0,0.0,1.0
+FINAL,verified_tier1,13,8,9,0.43333333333333335,0.26666666666666666
+FINAL,failure_breakdown_cited_pass_other_fail,0,30,0,0.0,0.0
+FINAL,failure_breakdown_cited_fail_other_pass,0,30,0,0.0,0.0
+FINAL,failure_breakdown_both_fail,8,22,0,0.26666666666666666,0.0
+ALL,cited_fields,13,281,30,0.040123456790123455,0.8672839506172839
+ALL,prose_scores,6,2,316,0.018518518518518517,0.006172839506172839
+ALL,scores_tag,2,292,30,0.006172839506172839,0.9012345679012346
+ALL,verified_tier1,14,297,13,0.043209876543209874,0.9166666666666666
+ALL,failure_breakdown_cited_pass_other_fail,0,324,0,0.0,0.0
+ALL,failure_breakdown_cited_fail_other_pass,1,323,0,0.0030864197530864196,0.0
+ALL,failure_breakdown_both_fail,254,70,0,0.7839506172839507,0.0

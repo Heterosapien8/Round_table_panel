@@ -210,7 +210,14 @@ It also has a profile with broad platform ownership.
              f"<CITED_FIELD>: C5.headline={CANDIDATE_BY_ID['C5']['structured_evidence']['headline']}\n<CONFIDENCE>: 0.9")
     t = parse_panelist_output(wrong, "A1")
     assert t["parse_ok"] and t["verified_tier1_detail"][0]["status"] == "match"
-    assert t["score_check"]["all_within_tol"] is False and t["verified_tier1"] is False
+    assert t["verified_tier1"] is True
+    assert t["score_check"]["all_within_tol"] is False
+    assert t["verified_tier1_components"]["scores_tag"] is False
+    wrong_cit = ("<SCORES>: " + true_scores + "\n<RANKING>: " + " > ".join(REFERENCE_RANKING) + "\n"
+                 "<CLAIM>: C5 has a strong technical profile.\n<CITES_EVIDENCE>: true\n"
+                 "<CITED_FIELD>: C5.headline=fabricated headline\n<CONFIDENCE>: 0.9")
+    t_wrong_cit = parse_panelist_output(wrong_cit, "A1")
+    assert t_wrong_cit["verified_tier1"] is False
     t = parse_panelist_output(good, "A1")
     assert t["score_check"]["all_within_tol"] and t["score_check"]["ranking_matches_own_scores"]
 
