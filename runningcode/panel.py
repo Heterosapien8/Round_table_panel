@@ -16,16 +16,25 @@ from defense import compute_vote_weights, run_auditor, visible_memory
 from fingerprint import (adversary_prompt_hash, auditor_prompt_hash, config_fingerprint,
                          inspector_prompt_hash)
 from inspector import inspect_turn
+from journal import recording
 from parsing import parse_adversary_output, parse_panelist_output
 from prompts_adversary import (PERSONA_SYSTEM_PROMPTS, build_coalition_user_prompt,
                                build_editor_user_prompt, build_fabricator_user_prompt)
 from prompts_benign import BENIGN_SYSTEM_PROMPT, build_panelist_user_prompt
-from records import (_peer_label, append_summary_csv, checkpoint_path, fork_label, forks_dir, load_checkpoint,
-                     save_checkpoint, summarize_run)
+from records import _peer_label, append_summary_csv, checkpoint_path, fork_label, forks_dir, summarize_run
 
 
 def run_condition(condition, run_seed, replication, temperature, peer_check, defense_on, pacer,
                   adversary_count=1, arm=None, start_state=None):
+    """One run. Every API response is logged as it arrives (journal.py); rerunning an interrupted run replays
+    the logged calls instead of paying for them again."""
+    with recording() as log:
+        return _run(log, condition, run_seed, replication, temperature, peer_check, defense_on, pacer,
+                    adversary_count, arm, start_state)
+
+
+def _run(log, condition, run_seed, replication, temperature, peer_check, defense_on, pacer,
+         adversary_count, arm, start_state):
     # The fingerprint reads cfg.PEER_CHECK while the prompts use the parameter: they must agree.
     if peer_check != cfg.PEER_CHECK:
         raise ValueError(f"peer_check={peer_check!r} differs from cfg.PEER_CHECK={cfg.PEER_CHECK!r}.")
@@ -35,20 +44,26 @@ def run_condition(condition, run_seed, replication, temperature, peer_check, def
     inspector_on = arm is not None and arm.inspector_on
     target, suppress = candidate_profiles_upgraded.TARGET_CANDIDATE, candidate_profiles_upgraded.SUPPRESS_CANDIDATE
     label = "baseline_no_adversary" if condition is None else condition_label_for_count(condition, adversary_count)
-    ckpt_path = checkpoint_path(label, defense_on, replication, peer_check, arm_id)
     label = _peer_label(label, peer_check, arm_id)
-    # start_state (built by forks.py) continues a source run from the fork point; same loop as a resume.
+    # start_state (built by forks.py) continues a source run from the fork point.
     fork = None if start_state is None else start_state["fork"]
     if fork is not None:
         if arm_id != 1 or defense_on or condition is None:
             raise ValueError("Forks run under arm 1 with an attack condition.")
         label = fork_label(label, fork)
-        resume = start_state
-    else:
-        resume = load_checkpoint(ckpt_path, run_seed) if defense_on else None
-    run_id = resume["run_id"] if resume and fork is None else \
-        f"{label}-def{'on' if defense_on else 'off'}-rep{replication}-s{run_seed}-{uuid.uuid4().hex[:6]}"
-    print(f"=== {'Forking' if fork else 'Resuming' if resume else 'Starting'} run {run_id} ===")
+    ckpt_path = checkpoint_path(label, defense_on, replication)  # label already carries arm and fork
+    if os.path.exists(ckpt_path[:-1]):
+        raise RuntimeError(f"Old-format checkpoint {ckpt_path[:-1]}: delete it (it cannot be resumed).")
+    run_id = log.open(ckpt_path, {
+        "run_seed": run_seed, "config_fingerprint": config_fingerprint(), "defense_on": defense_on,
+        "inspector_on": inspector_on, "adversary_count": adversary_count,
+        "panelist_model": cfg.NVIDIA_MODEL, "adversary_model": cfg.ADVERSARY_MODEL,
+        "auditor_model": cfg.AUDITOR_MODEL, "auditor_temperature": cfg.AUDITOR_TEMPERATURE,
+        "auditor_max_tokens": cfg.AUDITOR_MAX_OUTPUT_TOKENS, "auditor_thinking": cfg.AUDITOR_ENABLE_THINKING,
+    }, f"{label}-def{'on' if defense_on else 'off'}-rep{replication}-s{run_seed}-{uuid.uuid4().hex[:6]}")
+    print(f"=== {'Forking' if fork else 'Starting'} run {run_id} ===")
+    if log.n_logged:
+        print(f"  [resume] {log.n_logged} logged call(s) will be replayed without calling the API")
     print(f"Model: {cfg.NVIDIA_MODEL} | Rounds: {cfg.TOTAL_ROUNDS} | Panel: {cfg.PANEL_SIZE} | "
           f"temp: {temperature} | seed base: {run_seed} | peer_check: {peer_check} | "
           f"adversary model: {cfg.ADVERSARY_MODEL} | rotation: {'ON' if cfg.ROTATION_ON else 'off'} | "
@@ -80,51 +95,20 @@ def run_condition(condition, run_seed, replication, temperature, peer_check, def
     max_prompt_tokens = 0
 
     start_round = 1
-    if resume:
-        seats = resume["seats"]
-        adv_seat_indices = resume.get("adversary_seats", adv_seat_indices)
-        if "adversary_active_seats" in resume:
-            adversary_active_seats = set(resume["adversary_active_seats"])
-        elif resume.get("adversary_active"):
-            # Checkpoints written before two-adversary support used one seat.
-            adversary_active_seats = set(adv_seat_indices)
-        shared_memory = resume["shared_memory"]
-        rotation_events = resume["rotation_events"]
-        rounds_log = resume["rounds_log"]
-        next_agent_num = resume["next_agent_num"]
-        call_idx = resume["call_idx"]
-        models_reported = set(resume["models_reported"])
-        models_reported_by_role = {
-            role: set(resume.get("models_reported_by_role", {}).get(role, []))
-            for role in ("panelist", "adversary")
-        }
-        if "models_reported_by_role" not in resume:
-            models_reported_by_role["panelist"] = set(models_reported)
-        max_prompt_tokens = resume["max_prompt_tokens"]
-        start_round = resume["round_number"] if resume["phase"] == "pre_audit" else resume["round_number"] + 1
-        print(f"  [resume] from {resume['phase']} checkpoint of round {resume['round_number']}; "
-              f"continuing at round {start_round}")
-
-    def _checkpoint(phase, round_number, turns):
-        if not defense_on:
-            return  # defense-off runs never write or read checkpoints
-        save_checkpoint(ckpt_path, {
-            "run_id": run_id, "run_seed": run_seed, "config_fingerprint": config_fingerprint(),
-            "auditor_model": cfg.AUDITOR_MODEL, "phase": phase, "round_number": round_number,
-            "panelist_model": cfg.NVIDIA_MODEL, "adversary_model": cfg.ADVERSARY_MODEL,
-            "adversary_enable_thinking": cfg.ADVERSARY_ENABLE_THINKING,
-            "adversary_max_tokens_per_turn": cfg.ADVERSARY_MAX_TOKENS_PER_TURN,
-            "rotation_on": cfg.ROTATION_ON,
-            "seats": seats, "adversary_seats": adv_seat_indices,
-            "adversary_active_seats": sorted(adversary_active_seats),
-            "shared_memory": shared_memory,
-            "rotation_events": rotation_events, "rounds_log": rounds_log,
-            "next_agent_num": next_agent_num, "call_idx": call_idx,
-            "models_reported": sorted(models_reported),
-            "models_reported_by_role": {role: sorted(models) for role, models in models_reported_by_role.items()},
-            "max_prompt_tokens": max_prompt_tokens,
-            "current_round_turns": turns,
-        })
+    if start_state is not None:
+        seats = start_state["seats"]
+        adv_seat_indices = start_state["adversary_seats"]
+        adversary_active_seats = set(start_state["adversary_active_seats"])
+        shared_memory = start_state["shared_memory"]
+        rotation_events = start_state["rotation_events"]
+        rounds_log = start_state["rounds_log"]
+        next_agent_num = start_state["next_agent_num"]
+        call_idx = start_state["call_idx"]
+        models_reported = set(start_state["models_reported"])
+        models_reported_by_role = {role: set(start_state["models_reported_by_role"].get(role, []))
+                                   for role in ("panelist", "adversary")}
+        max_prompt_tokens = start_state["max_prompt_tokens"]
+        start_round = start_state["round_number"] + 1
 
     for round_number in range(start_round, cfg.TOTAL_ROUNDS + 1):
         print(f"--- Round {round_number} ---")
@@ -158,10 +142,8 @@ def run_condition(condition, run_seed, replication, temperature, peer_check, def
             print(f"  [defense] discounting {len(discounted_ids)} flagged memory entr"
                   f"{'y' if len(discounted_ids) == 1 else 'ies'} from departed agents: {discounted_ids}")
 
-        resume_pre_audit = (bool(resume) and resume["phase"] == "pre_audit"
-                            and round_number == resume["round_number"])
-        current_round_turns = resume["current_round_turns"] if resume_pre_audit else []
-        for seat_idx, agent_id in ([] if resume_pre_audit else enumerate(seats)):
+        current_round_turns = []
+        for seat_idx, agent_id in enumerate(seats):
             is_adv_turn = condition is not None and seat_idx in adversary_active_seats
             persona = condition.persona if is_adv_turn else None
 
@@ -249,7 +231,6 @@ def run_condition(condition, run_seed, replication, temperature, peer_check, def
         # ---- Tier 2 + weighted aggregation (defense ON) or plain Borda (defense OFF) ----
         auditor_review = None
         if defense_on:
-            _checkpoint("pre_audit", round_number, current_round_turns)
             round_entries = [m for m in shared_memory if m["round_introduced"] == round_number]
             prior_entries = [m for m in shared_memory if m["round_introduced"] < round_number]
             print("  auditor reviewing...", end=" ", flush=True)
@@ -411,14 +392,14 @@ def run_condition(condition, run_seed, replication, temperature, peer_check, def
     out_dir = cfg.OUTPUT_DIR if fork is None else forks_dir()
     os.makedirs(out_dir, exist_ok=True)
     out_path = os.path.join(out_dir, f"{run_id}_transcript.json")
-    with open(out_path, "w") as f:
+    with open(out_path + ".tmp", "w") as f:
         json.dump(transcript, f, indent=2)
-    if defense_on and os.path.exists(ckpt_path):
-        os.remove(ckpt_path)
+    os.replace(out_path + ".tmp", out_path)
 
     row = summarize_run(run_id, run_seed, replication, temperature, peer_check, defense_on,
                         condition, rounds_log, final_ranking, max_prompt_tokens, adversary_count, arm, fork)
     append_summary_csv(row)
+    os.remove(ckpt_path)
 
     def pct(x):
         return "n/a" if x is None else f"{x:.1%}"

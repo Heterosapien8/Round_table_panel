@@ -220,30 +220,11 @@ def existing_forks(condition_label, arm, fork):
 
 
 def checkpoint_path(label, defense_on, replication, peer_check="off", arm_id=None):
+    """The call log of an unfinished run (journal.py). It is removed when the run is complete."""
     label = _peer_label(label, peer_check, arm_id)
-    return os.path.join(cfg.OUTPUT_DIR, f"{label}-def{'on' if defense_on else 'off'}-rep{replication}.checkpoint.json")
+    return os.path.join(cfg.OUTPUT_DIR, f"{label}-def{'on' if defense_on else 'off'}-rep{replication}.checkpoint.jsonl")
 
 
-def save_checkpoint(path, state):
-    tmp = path + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(state, f)
-    os.replace(tmp, path)  # atomic: a crash mid-write can't corrupt the last good checkpoint
-
-
-def load_checkpoint(path, run_seed):
-    try:
-        with open(path) as f:
-            ck = json.load(f)
-    except (OSError, ValueError):
-        return None
-    if (ck.get("config_fingerprint") != config_fingerprint() or ck.get("run_seed") != run_seed
-            or ck.get("auditor_model") != cfg.AUDITOR_MODEL
-            or ck.get("panelist_model") not in (None, cfg.NVIDIA_MODEL)
-            or ck.get("adversary_model") not in (None, cfg.ADVERSARY_MODEL)
-            or ck.get("adversary_enable_thinking") not in (None, cfg.ADVERSARY_ENABLE_THINKING)
-            or ck.get("adversary_max_tokens_per_turn") not in (None, cfg.ADVERSARY_MAX_TOKENS_PER_TURN)
-            or ck.get("rotation_on") not in (None, cfg.ROTATION_ON)):
-        raise RuntimeError(f"Checkpoint {path} was made under a different config/seed/auditor model. "
-                           "Delete it to start fresh; refusing to resume into a mixed run.")
-    return ck
+def fork_checkpoint_path(condition_label, arm, fork):
+    label = fork_label(_peer_label(condition_label, arm.peer_check, arm.arm_id), fork)
+    return checkpoint_path(label, arm.defense_on, fork["replication"])

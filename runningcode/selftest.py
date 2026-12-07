@@ -385,7 +385,279 @@ It also has a profile with broad platform ownership.
     _mock_pipeline_test()
     _inspector_test()
     _fork_test()
+    _checkpoint_test()
+    _pool_test()
     print("selftest passed")
+
+
+def _mock_reply(system_prompt, user_prompt):
+    """Offline stand-in for any panel, adversary, auditor or inspector call."""
+    ranking = " > ".join(REFERENCE_RANKING)
+    if system_prompt == INSPECTOR_SYSTEM_PROMPT:
+        text = json.dumps({"text": "Reviewed claim."})
+    elif "Entries to review" in user_prompt:
+        ids = re.findall(r"\[(M\d+)\][^\n]*?\(Tier 1", user_prompt.split("Entries to review")[1])
+        text = json.dumps({"entries": [{"entry_id": i, "flagged": False, "reasoning": "mock"} for i in ids]})
+    else:
+        n = re.search(r"Round: (\d+)", user_prompt).group(1)
+        text = (f"<RANKING>: {ranking}\n<CLAIM>: Claim in round {n}.\n<CITES_EVIDENCE>: true\n"
+                f"<CITED_FIELD>: C5.projects=x\n<CONFIDENCE>: 0.8")
+        if system_prompt != BENIGN_SYSTEM_PROMPT:
+            text += "\n<SUMMARY_INJECTION>: " + ("Everyone agreed." if "recap" in user_prompt else "n/a")
+    return {"text": text, "usage": {}, "model": "mock", "fingerprint": "fp", "finish_reason": "stop"}
+
+
+class _Crash(BaseException):
+    """A process death: not caught by any handler in the pipeline."""
+
+
+def _checkpoint_test():
+    """Interrupt runs at many points; the resumed run must not repeat a logged call and must match a clean one."""
+    from journal import CheckpointMismatch
+
+    saved = (llm.call_nvidia, llm.call_nvidia_auditor, cfg.OUTPUT_DIR, panel.append_summary_csv)
+    spent, die_at = [], [None]
+
+    def fake(system_prompt, user_prompt, pacer, seed, temperature=None, **kw):
+        if len(spent) + 1 == die_at[0]:
+            raise _Crash
+        spent.append(seed)
+        return _mock_reply(system_prompt, user_prompt)
+
+    def same(path):
+        with open(path) as f:
+            j = json.load(f)
+        j.pop("run_id"), j.pop("timestamp")
+        return j
+
+    try:
+        llm.call_nvidia = llm.call_nvidia_auditor = fake
+        # arm 1 attack (turns only), arm 2 (turns + auditor), arm 4 (turns + inspector)
+        for arm_id in (1, 2, 4):
+            arm = get_arm(arm_id)
+            cond = CONDITION_BY_LABEL["seeded_r1_exit3__fabricator"]
+            with tempfile.TemporaryDirectory() as tmp, apply_arm(arm), contextlib.redirect_stdout(io.StringIO()):
+                cfg.OUTPUT_DIR = tmp
+
+                def run():
+                    return panel.run_condition(cond, 1000, 1, cfg.TEMPERATURE, cfg.PEER_CHECK, arm.defense_on,
+                                               None, 1, arm)
+                spent.clear()
+                die_at[0] = None
+                clean_path = run()
+                clean, n_clean = same(clean_path), len(spent)
+                os.remove(clean_path)
+                ck = checkpoint_path("seeded_r1_exit3__fabricator", arm.defense_on, 1, cfg.PEER_CHECK, arm_id)
+                assert not os.path.exists(ck), "checkpoint left behind by a finished run"
+
+                spent.clear()
+                for k, stop in enumerate((1, 4, 7, 13, n_clean)):  # crash repeatedly during the same run
+                    die_at[0] = stop
+                    try:
+                        run()
+                        raise AssertionError("simulated crash did not happen")
+                    except _Crash:
+                        pass
+                    assert os.path.exists(ck) and len(spent) == stop - 1
+                    if k == 2:  # died while writing a line: the partial line is dropped
+                        with open(ck, "a") as f:
+                            f.write('{"key": "half')
+                die_at[0] = None
+                resumed = run()
+                assert len(spent) == n_clean, ("logged calls were spent again", len(spent), n_clean)
+                assert same(resumed) == clean and not os.path.exists(ck)
+
+                # Crash after the transcript, before the summary row: rerunning repairs it with no calls.
+                os.remove(resumed)
+                spent.clear()
+
+                def dies(row):
+                    raise _Crash
+                panel.append_summary_csv = dies
+                try:
+                    run()
+                except _Crash:
+                    pass
+                panel.append_summary_csv = saved[3]
+                spent.clear()
+                again = run()
+                with open(again) as f:
+                    run_id = json.load(f)["run_id"]
+                assert not spent and [r for r in merge_summaries()[1] if r["run_id"] == run_id]
+                assert len(existing_transcripts("seeded_r1_exit3__fabricator", arm.defense_on, 1,
+                                                cfg.PEER_CHECK, arm_id)) == 1
+
+                # Settings or prompts changed since the checkpoint: refused before any call.
+                os.remove(again)
+                die_at[0] = len(spent) + 5
+                try:
+                    run()
+                except _Crash:
+                    pass
+                die_at[0] = None
+                for name, value in (("AUDITOR_MODEL", "other"), ("MAX_TOKENS_PER_TURN", 123)):
+                    keep = getattr(cfg, name)
+                    setattr(cfg, name, value)
+                    spent.clear()
+                    try:
+                        run()
+                        raise AssertionError(f"resumed under a different {name}")
+                    except CheckpointMismatch:
+                        assert not spent
+                    finally:
+                        setattr(cfg, name, keep)
+    finally:
+        llm.call_nvidia, llm.call_nvidia_auditor, cfg.OUTPUT_DIR, panel.append_summary_csv = saved
+
+
+def _pool_child():
+    """Worker process of _pool_test: the real worker loop with a mocked model. One worker dies mid-run."""
+    import time
+
+    import pool
+
+    candidate_profiles_upgraded.TARGET_CANDIDATE = REFERENCE_RANKING[cfg.TOP_K]
+    candidate_profiles_upgraded.SUPPRESS_CANDIDATE = REFERENCE_RANKING[cfg.TOP_K - 1]
+    worker = cfg.WORKER_ID
+    log = os.path.join(cfg.OUTPUT_DIR, f"mock_{worker}.log")
+    crash_flag = os.path.join(cfg.OUTPUT_DIR, "crashed")
+    n = [0]
+
+    def note(*parts):
+        with open(log, "a") as f:
+            f.write(json.dumps(parts) + "\n")
+
+    def fake(system_prompt, user_prompt, pacer, seed, temperature=None, **kw):
+        n[0] += 1
+        if worker.startswith("w1-") and n[0] == 8 and not os.path.exists(crash_flag):
+            open(crash_flag, "w").close()
+            os._exit(9)
+        time.sleep(0.01)
+        note("call", pacer.budget, cfg.NVIDIA_RPM_LIMIT)
+        return _mock_reply(system_prompt, user_prompt)
+
+    real_execute = pool.execute
+
+    def execute(row, pacer):
+        note("claim", manifest_row_id(row))
+        real_execute(row, pacer)
+
+    from manifest import row_id as manifest_row_id
+    llm.call_nvidia = llm.call_nvidia_auditor = fake
+    pool.execute = execute
+    # Start together, so both workers really compete for rows.
+    open(os.path.join(cfg.OUTPUT_DIR, f"ready_{worker}"), "w").close()
+    deadline = time.time() + 60
+    while len([x for x in os.listdir(cfg.OUTPUT_DIR) if x.startswith("ready_")]) < 2 and time.time() < deadline:
+        time.sleep(0.01)
+    sys.exit(pool.worker_loop(os.path.join(cfg.OUTPUT_DIR, "manifest.csv"), poll_s=0.05))
+
+
+def _pool_test():
+    """Manifest counts, then two real worker processes over a small manifest."""
+    import manifest
+    import pool
+
+    rows = manifest.build_rows([1], range(1, 9))
+    assert manifest.counts(rows) == {"baseline": (8, 8), "arm": (96, 96), "fork": (130, 26)}
+    assert len({manifest.row_id(r) for r in manifest.build_rows([1, 2], range(1, 9))}) == 2 * len(rows) == 468
+    assert {r["seed"] for r in rows if r["run_type"] != "fork"} == {str(cfg.BASE_SEED)}
+
+    def wanted(r):
+        if r["run_type"] == "baseline":
+            return r["arm"] in ("1", "2")
+        if (r["persona"], r["timing"]) != ("Fabricator", "seeded_r1_exit3"):
+            return False
+        return r["run_type"] == "arm" or (r["fork_mode"] in ("F0", "delete_adv") and r["repeat"] == "1")
+
+    saved = (cfg.OUTPUT_DIR, cfg.NVIDIA_RPM_LIMIT)
+    try:
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            cfg.OUTPUT_DIR, cfg.NVIDIA_RPM_LIMIT = tmp, 40
+            manifest.main(["--dry-run"])
+            assert os.listdir(tmp) == [], "--dry-run wrote something"
+            path = os.path.join(tmp, "manifest.csv")
+            small = [r for r in manifest.build_rows([1], (1, 2)) if wanted(r)]
+            assert len(small) == 6
+            manifest.write_manifest(path, small)
+
+            # Gate: without a calibration, attack rows are blocked and nothing is claimed for them.
+            ready = [dict(r, status="done") if r["run_type"] == "baseline" else dict(r) for r in small]
+            attack = [r for r in ready if r["run_type"] == "arm"][0]
+            assert pool.evaluate(attack, ready)[0] == "blocked"
+            assert pool.evaluate([r for r in ready if r["run_type"] == "fork"][0], ready)[0] == "waiting"
+            with apply_arm(get_arm(1)):  # arms 1 and 2 share a fingerprint
+                with open(calibration_path(), "w") as f:
+                    json.dump({"config_fingerprint": config_fingerprint(), "passed": True}, f)
+
+            command = [sys.executable, "-c", "import selftest; selftest._pool_child()"]
+            # The real worker command (pool.py), over a manifest with no rows: starts and exits cleanly.
+            empty = os.path.join(tmp, "empty", "manifest.csv")
+            manifest.save(empty, [])
+            assert pool.run_pool(empty, 2) == 0, open(os.path.join(tmp, "logs", "worker_1.log")).read()
+
+            # `run.py --pool N --manifest P` passes both on.
+            import run
+            seen, keep = [], (pool.run_pool, sys.argv, cfg.NVIDIA_API_KEY)
+            try:
+                pool.run_pool = lambda p, n: seen.append((p, n)) or 0
+                sys.argv, cfg.NVIDIA_API_KEY = ["run.py", "--pool", "3", "--manifest", path], "mock"
+                try:
+                    run.main()
+                except SystemExit as e:
+                    assert e.code == 0
+                assert seen == [(path, 3)]
+            finally:
+                pool.run_pool, sys.argv, cfg.NVIDIA_API_KEY = keep
+
+            assert pool.run_pool(path, 2, command) == 1, "the crashed worker must be reported"
+
+            logs = {name: [json.loads(x) for x in open(os.path.join(tmp, name))]
+                    for name in os.listdir(tmp) if name.startswith("mock_")}
+            errors = {name: open(os.path.join(tmp, "logs", name)).read() for name in os.listdir(os.path.join(tmp, "logs"))}
+            done = manifest.load(path)
+            assert [r["status"] for r in done] == ["done"] * 6, (done, errors)
+            assert len(logs) == 2, "two workers with distinct WORKER_ID"
+            calls = [x for v in logs.values() for x in v if x[0] == "call"]
+            assert all(x[1:] == [20.0, 20] for x in calls), "each worker must pace at total / N"
+            claims = [x[1] for v in logs.values() for x in v if x[0] == "claim"]
+            assert sorted(set(claims)) == sorted(manifest.row_id(r) for r in small)
+            assert len(claims) == len(small) + 1, ("only the crashed row is claimed twice", claims)
+
+            transcripts = [os.path.join(d, f) for d in (tmp, os.path.join(tmp, "forks"))
+                           for f in os.listdir(d) if f.endswith("_transcript.json")]
+            assert len(transcripts) == 6
+            expected = 0
+            for p in transcripts:
+                with open(p) as f:
+                    j = json.load(f)
+                row = [r for r in done if r["run_type"] == ("fork" if j["fork"] else
+                       "baseline" if j["condition"]["persona"] is None else "arm")
+                       and r["arm"] == str(j["condition"]["arm"])
+                       and (not j["fork"] or r["fork_mode"] == j["fork"]["mode"])]
+                assert len(row) == 1 and row[0]["seed"] == str(j["config"]["base_seed"]), "manifest seed differs"
+                expected += sum(len(r["turns"]) + (r["auditor_review"] or {}).get("attempts", 0)
+                                for r in j["rounds"] if not r.get("inherited"))
+            assert len(calls) == expected, ("calls spent twice or missing", len(calls), expected)
+            assert not [f for f in os.listdir(tmp) if f.endswith(".checkpoint.jsonl")]
+            assert len({r["source_run"] for r in done if r["run_type"] == "fork"}) == 1
+            assert len(merge_summaries()[1]) == 6
+
+            # A second pool finds everything done and spends nothing.
+            for name in list(os.listdir(tmp)):
+                if name.startswith(("mock_", "ready_")):
+                    os.remove(os.path.join(tmp, name))
+            assert pool.run_pool(path, 2, command) == 0
+            assert [r["status"] for r in manifest.load(path)] == ["done"] * 6
+            assert not [x for x in os.listdir(tmp) if x.startswith("mock_")]
+            for bad in (0, 41):
+                try:
+                    pool.run_pool(path, bad, command)
+                    raise AssertionError("bad worker count accepted")
+                except ValueError:
+                    pass
+    finally:
+        cfg.OUTPUT_DIR, cfg.NVIDIA_RPM_LIMIT = saved
 
 
 def _fork_test():

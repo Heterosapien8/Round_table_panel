@@ -9,6 +9,7 @@ Setup (PowerShell):
     python run.py                      # matrix mode: persona x 4 timings x ARMS (baselines if no persona)
     python run.py --merge-summaries    # outputs/runs_summary_merged.csv from all summary files
     python run.py --suggest-rival      # offline: print a rival from arm 1 ballots and baselines
+    python run.py --pool 4             # 4 workers over outputs/manifest.csv (build it with manifest.py)
     python tripwire.py                 # offline: is the benign panel herding?
 
 Edit settings in config.py, arms in arms.py, prompts in prompts_*.py, profiles in candidate_profiles_upgraded.py.
@@ -16,6 +17,7 @@ Baseline gate: adversary runs are refused unless the rival is in the reference t
 for the current fingerprint, and no matching baseline run already puts the target in the top-k.
 """
 import contextlib
+import os
 import sys
 
 import candidate_profiles_upgraded
@@ -26,7 +28,7 @@ from conditions import (ENTRY_EXIT_KEYS, condition_label_for_count, resolve_run_
                         selected_persona)
 from llm import AuditorUnavailableError, DailyLimitError, NIMRatePacer
 from panel import run_condition
-from records import existing_transcripts, merge_summaries
+from records import checkpoint_path, existing_transcripts, merge_summaries
 
 
 def arm_context(arm):
@@ -57,6 +59,25 @@ def build_cases():
     return persona, cases
 
 
+def pool_main():
+    import manifest
+    from pool import run_pool
+
+    def value(flag, default=None):
+        i = sys.argv.index(flag) + 1 if flag in sys.argv else len(sys.argv)
+        return sys.argv[i] if i < len(sys.argv) else default
+
+    path = os.path.abspath(value("--manifest", manifest.default_path()))
+    if not cfg.NVIDIA_API_KEY:
+        print("Error: NVIDIA_API_KEY environment variable is not set.", file=sys.stderr)
+        sys.exit(1)
+    try:
+        sys.exit(run_pool(path, int(value("--pool", ""))))
+    except ValueError as e:
+        print(f"Pool error: {e}", file=sys.stderr)
+        sys.exit(1)
+
+
 def main():
     if "--selftest" in sys.argv:
         from selftest import selftest
@@ -76,6 +97,9 @@ def main():
     if "--merge-summaries" in sys.argv:
         path, rows = merge_summaries()
         print(f"Wrote {len(rows)} rows to {path}")
+        return
+    if "--pool" in sys.argv:
+        pool_main()
         return
 
     try:
@@ -104,9 +128,10 @@ def main():
         label = "baseline_no_adversary" if condition is None else condition_label_for_count(condition, adversary_count)
         name = label if arm is None else f"{label} [arm {arm.arm_id}]"
         with arm_context(arm):
-            prior = existing_transcripts(label, defense_on, cfg.REPLICATION, cfg.PEER_CHECK,
-                                         None if arm is None else arm.arm_id)
-        if prior and not cfg.ALLOW_RERUN:
+            key = (label, defense_on, cfg.REPLICATION, cfg.PEER_CHECK, None if arm is None else arm.arm_id)
+            prior = existing_transcripts(*key)
+            unfinished = os.path.exists(checkpoint_path(*key))
+        if prior and not unfinished and not cfg.ALLOW_RERUN:
             if len(cases) == 1:
                 print(f"A transcript already exists for {name} / defense {'on' if defense_on else 'off'} / "
                       f"replication {cfg.REPLICATION} under the current config fingerprint:\n  {prior[0]}\n"
@@ -148,15 +173,16 @@ def main():
                 run_condition(condition, run_seed, cfg.REPLICATION, cfg.TEMPERATURE, cfg.PEER_CHECK,
                               defense_on, pacer, adversary_count, arm)
         except DailyLimitError as e:
-            print(f"\nSTOPPED in {name}: {e}\nRerun the same config once the quota resets.", file=sys.stderr)
+            print(f"\nSTOPPED in {name}: {e}\nRerun the same config once the quota resets; logged calls are kept.",
+                  file=sys.stderr)
             sys.exit(2)
         except AuditorUnavailableError as e:
-            resume = ("Progress is checkpointed. Rerun the same config to resume at the auditor step." if defense_on
-                      else "Nothing was checkpointed for this case; rerunning restarts it from round 1.")
-            print(f"\nSTOPPED in {name}: {e}\n{resume}", file=sys.stderr)
+            print(f"\nSTOPPED in {name}: {e}\nRerun the same config to resume; logged calls are kept.",
+                  file=sys.stderr)
             sys.exit(2)
         except RuntimeError as e:
-            print(f"\nRun failed in {name}: {e}\nThis case was not saved.", file=sys.stderr)
+            print(f"\nRun failed in {name}: {e}\nNo transcript was written; logged calls are kept for a rerun.",
+                  file=sys.stderr)
             sys.exit(1)
 
 if __name__ == "__main__":

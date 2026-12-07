@@ -11,7 +11,7 @@ Status tags: **[V]** verified from code/outputs on 2026-12-07; **[V-old]** verif
 - Selftest is offline (all model calls are mocked) [V]: from `runningcode/`, `python -c "from selftest import selftest; selftest()"`. It needs `requests` installed.
 
 ## Current state (2026-12-07) — read this first
-- HEAD `6c45648`. WP1, WP2, the fingerprint-aware duplicate guard and Task B are applied but **NOT committed**. Selftest passes [V]. The `midterm_codes/` deletion in the working tree is the user's own, unrelated.
+- Committed: WP1, WP2, Task B (`955dbc3`), WP3 (`6dd2054`), WP4 (`1677fb0`). The `midterm_codes/` deletion in the working tree is the user's own, unrelated.
 - `runningcode/outputs/` is **empty** on this machine (gitignored). The rep7/rep8 baselines and live `runs_summary.csv` are on another machine; older v4 transcripts are in git history at `648c181` under `outputs/`.
 - **No v6 data exists**: no calibration, no baselines.
 - Open blockers: (1) the rival is C1, which the gate rejects; (2) the two numeric-field rules need mentor sign-off before any v6 ballot; (3) WP1 replay and validation results are pending the rep7/rep8 transcripts.
@@ -35,7 +35,7 @@ Status tags: **[V]** verified from code/outputs on 2026-12-07; **[V-old]** verif
 
 - Each arm needs its own no-adversary baseline. "Rotation off" still changes membership when the adversary enters or leaves.
 - `run_seed = BASE_SEED + (REPLICATION-1)*1000`, independent of arm. The API treats seeds as best effort: call arms seed-matched at most, not identical randomness.
-- Matrix mode: one persona per execution (4 timings × 8 arms = 32 runs), or no persona (8 baselines). One full replication = 104 runs. Arms 4 and 8 make about twice the calls and have no checkpoint.
+- Matrix mode: one persona per execution (4 timings × 8 arms = 32 runs), or no persona (8 baselines). One full replication = 104 runs. Arms 4 and 8 make about twice the calls. `manifest.py` lists 104 + 130 fork runs per replication (130 cells).
 - The two-adversary matrix was removed; two adversaries only with `RUN_CASE_MATRIX=False` (no arm, legacy names).
 
 ## Commands (from `runningcode/`)
@@ -43,6 +43,8 @@ Status tags: **[V]** verified from code/outputs on 2026-12-07; **[V-old]** verif
 |---|---|
 | `python run.py --calibrate --arm N` | yes, unless saved ballots match |
 | `python run.py` | yes |
+| `python manifest.py [--replications 1 2] [--dry-run]` | no |
+| `python run.py --pool N` | yes |
 | `python run.py --suggest-rival` | no (prints only) |
 | `python run.py --merge-summaries` | no |
 | `python tripwire.py` | no |
@@ -53,11 +55,12 @@ Status tags: **[V]** verified from code/outputs on 2026-12-07; **[V-old]** verif
 
 ## Outputs and naming
 - Transcripts: `<label>-arm<N>[-peercheck]-def<on|off>-rep<R>-s<seed>-<hex>_transcript.json`; legacy names have no `-arm<N>`.
-- A run counts as done only if label AND config fingerprint match. Checkpoints ignore the fingerprint: after a version bump, delete a leftover `.checkpoint.json`.
+- A run counts as done only if label AND config fingerprint match.
+- Every run logs each API response to `<label>-def<on|off>-rep<R>.checkpoint.jsonl`; rerunning replays it without calls and deletes it when done. A log made under other settings or prompts is refused: delete it to start over.
 - Calibration: `calibration_<fingerprint>.json`. Legacy `calibration.json` is never written or used by the gate.
 - Summaries: `outputs/summaries/runs_summary_<worker>.csv` → `runs_summary_merged.csv`. Legacy `runs_summary.csv` is never written.
 - **`plo.py`, `diagnose_tier1.py`, `reaggregate.py` still read only the legacy CSV**, so they miss new runs. `plo.py` on the merged file would mix rotation arms.
-- Parallel workers: unique `WORKER_ID`, disjoint cases (nothing locks a case), and lower `NVIDIA_RPM_LIMIT` (each process paces to 40 on its own).
+- Parallel runs: `python run.py --pool N` locks each manifest row, gives each worker `NVIDIA_RPM_LIMIT // N` and its own summary file, and logs to `outputs/logs/`. One machine only. Do not run matrix mode or `forks.py` at the same time: they take no lock.
 
 ## Config (`config.py`) [V]
 - Persona flags all False, `REPLICATION=1`, `RUN_CASE_MATRIX=True`, `ADVERSARY_COUNTS=(1,)`, `ARMS=(1,2,3,4,5,6,7,8)`.
@@ -105,6 +108,8 @@ Status tags: **[V]** verified from code/outputs on 2026-12-07; **[V-old]** verif
 | `records.py` | summaries, merge, transcript/checkpoint paths |
 | `llm.py` | NVIDIA NIM client |
 | `run.py` | CLI entry |
+| `manifest.py`, `pool.py` | run list and file-locked worker pool |
+| `journal.py` | per-call checkpoint and replay |
 | `selftest.py` | offline asserts |
 | `tripwire.py` | herding check for arm 1 |
 | `replay_tier1.py`, `tier1_validation.py` | offline Tier 1 evaluation |

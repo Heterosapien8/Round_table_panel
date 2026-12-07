@@ -10,6 +10,7 @@ Fork transcripts go to outputs/forks/ so analysis scripts do not count them as o
 import argparse
 import copy
 import json
+import os
 import random
 import sys
 
@@ -144,7 +145,7 @@ def build_state(source, mode, repeat):
     memory, log = apply_mode(mode, prefix[-1]["memory_state"], set(seats), seed)
     reported = source["config"].get("models_reported_by_role", {})
     return condition, {
-        "phase": "fork", "round_number": fork_round - 1,
+        "round_number": fork_round - 1,
         "seats": seats, "adversary_seats": source["condition"]["adversary_seats"], "adversary_active_seats": [],
         "shared_memory": memory, "rotation_events": events, "rounds_log": prefix,
         "next_agent_num": cfg.PANEL_SIZE + 1 + len(events), "call_idx": call_idx,
@@ -159,13 +160,14 @@ def build_state(source, mode, repeat):
 def run_fork(source, mode, repeat, pacer):
     """Run one fork cell repeat. Returns the transcript path, or None if it already exists."""
     from panel import run_condition
-    from records import existing_forks
+    from records import existing_forks, fork_checkpoint_path
     condition, state = build_state(source, mode, repeat)
     arm = get_arm(SOURCE_ARM)
     with apply_arm(arm):
         label = condition_label(condition)
         prior = existing_forks(label, arm, state["fork"])
-        if prior and not cfg.ALLOW_RERUN:
+        unfinished = os.path.exists(fork_checkpoint_path(label, arm, state["fork"]))
+        if prior and not unfinished and not cfg.ALLOW_RERUN:
             print(f"Skipping completed fork {label} {mode} repeat {repeat}: {prior[0]}")
             return None
         return run_condition(condition, state["fork"]["fork_seed"], state["fork"]["replication"], cfg.TEMPERATURE,
