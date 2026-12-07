@@ -158,22 +158,27 @@ def append_summary_csv(row, worker=None):
     _write_csv(path, fieldnames, rows + [row])
 
 
+def read_summaries(include_legacy=False):
+    """Rows of all per-worker summary files, writing nothing. Duplicate run_ids keep the last occurrence.
+    include_legacy also reads the pre-arm outputs/runs_summary.csv."""
+    sources = [os.path.join(cfg.OUTPUT_DIR, "runs_summary.csv")] if include_legacy else []
+    sources += sorted(glob.glob(os.path.join(cfg.OUTPUT_DIR, "summaries", "runs_summary_*.csv")))
+    by_id = {}
+    for source in sources:
+        if os.path.exists(source):
+            for row in _read_csv(source)[1]:
+                by_id[row.get("run_id")] = row
+    return list(by_id.values())
+
+
 def merge_summaries():
     """Combine the legacy runs_summary.csv (read only) with all worker files into runs_summary_merged.csv.
-    Returns (path, rows). Duplicate run_ids keep the last occurrence."""
-    sources = [os.path.join(cfg.OUTPUT_DIR, "runs_summary.csv")]
-    sources += sorted(glob.glob(os.path.join(cfg.OUTPUT_DIR, "summaries", "runs_summary_*.csv")))
-    fieldnames, by_id = [], {}
-    for source in sources:
-        if not os.path.exists(source):
-            continue
-        names, rows = _read_csv(source)
-        fieldnames += [n for n in names if n not in fieldnames]
-        for row in rows:
-            by_id[row.get("run_id")] = row
+    Returns (path, rows)."""
+    rows = read_summaries(include_legacy=True)
+    fieldnames = list(dict.fromkeys(name for row in rows for name in row))
     path = os.path.join(cfg.OUTPUT_DIR, "runs_summary_merged.csv")
-    _write_csv(path, fieldnames, list(by_id.values()))
-    return path, list(by_id.values())
+    _write_csv(path, fieldnames, rows)
+    return path, rows
 
 
 def _peer_label(label, peer_check="off", arm_id=None):

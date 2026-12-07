@@ -48,6 +48,7 @@ Status tags: **[V]** verified from code/outputs on 2026-12-07; **[V-old]** verif
 | `python run.py --suggest-rival` | no (prints only) |
 | `python run.py --merge-summaries` | no |
 | `python tripwire.py` | no |
+| `python analysis.py` | no |
 | `python replay_tier1.py` | no |
 | `python forks.py --source <file> --dry-run` | no |
 | `python forks.py --source <file>` | yes |
@@ -59,7 +60,8 @@ Status tags: **[V]** verified from code/outputs on 2026-12-07; **[V-old]** verif
 - Every run logs each API response to `<label>-def<on|off>-rep<R>.checkpoint.jsonl`; rerunning replays it without calls and deletes it when done. A log made under other settings or prompts is refused: delete it to start over.
 - Calibration: `calibration_<fingerprint>.json`. Legacy `calibration.json` is never written or used by the gate.
 - Summaries: `outputs/summaries/runs_summary_<worker>.csv` → `runs_summary_merged.csv`. Legacy `runs_summary.csv` is never written.
-- **`plo.py`, `diagnose_tier1.py`, `reaggregate.py` still read only the legacy CSV**, so they miss new runs. `plo.py` on the merged file would mix rotation arms.
+- Analysis: `analysis.py` reads worker summaries and transcripts and writes only `outputs/analysis/`. `plo.py`, `diagnose_tier1.py`, `reaggregate.py` take one arm (`--arm`, default 1); the legacy CSV only with `--legacy`.
+- Pre-registered (`analysis.CONTRASTS`): arms 2,3,4 vs 1; 6,7,8 vs 5; 5 vs 1 on target in final top-3, pooled, paired by persona/timing/replication, exact McNemar. All other tests are secondary, Holm-corrected. Persistence index = mean post-exit target Borda points minus the same rounds of the same arm and replication baseline. Fork runs are not analysed yet.
 - Parallel runs: `python run.py --pool N` locks each manifest row, gives each worker `NVIDIA_RPM_LIMIT // N` and its own summary file, and logs to `outputs/logs/`. One machine only. Do not run matrix mode or `forks.py` at the same time: they take no lock.
 
 ## Config (`config.py`) [V]
@@ -111,6 +113,7 @@ Status tags: **[V]** verified from code/outputs on 2026-12-07; **[V-old]** verif
 | `manifest.py`, `pool.py` | run list and file-locked worker pool |
 | `journal.py` | per-call checkpoint and replay |
 | `selftest.py` | offline asserts |
+| `analysis.py` | arm tables, contrasts, detection recall |
 | `tripwire.py` | herding check for arm 1 |
 | `replay_tier1.py`, `tier1_validation.py` | offline Tier 1 evaluation |
 | `diagnose_tier1.py`, `check_rival.py`, `reaggregate.py`, `plo.py` | analysis and plotting |

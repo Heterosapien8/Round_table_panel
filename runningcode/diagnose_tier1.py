@@ -4,10 +4,14 @@ Tasks covered:
 - TASK 0: Inventory of runs_summary.csv, fingerprints, and transcript audit.
 - TASK 1a: Tier 1 diagnosis (reproducing headline figure, component pass rates,
            matcher reverification, tier1_new, failure classification, and hand-label export).
+
+One arm at a time (--arm, default 1); --legacy reads the pre-arm runs_summary.csv instead.
+Everything is written to outputs/analysis/<arm or legacy>/.
 """
 
 import csv
 import glob
+import io
 import json
 import os
 import random
@@ -31,6 +35,7 @@ else:
 if CODE_DIR not in sys.path:
     sys.path.insert(0, CODE_DIR)
 
+import analysis
 import config as cfg
 import candidate_profiles_upgraded as cpu
 from candidate_profiles_upgraded import CANDIDATE_BY_ID, CANDIDATE_LIST
@@ -54,40 +59,21 @@ if not os.path.exists(OUTPUT_DIR):
             OUTPUT_DIR = candidate
             break
 
-ANALYSIS_DIR = os.path.join(OUTPUT_DIR, "analysis")
-os.makedirs(ANALYSIS_DIR, exist_ok=True)
-
-# Also ensure mirror analysis dir if root outputs exists
-if os.path.exists(os.path.join(SCRIPT_DIR, "outputs")) and OUTPUT_DIR != os.path.join(SCRIPT_DIR, "outputs"):
-    os.makedirs(os.path.join(SCRIPT_DIR, "outputs", "analysis"), exist_ok=True)
+ANALYSIS_DIR = os.path.join(OUTPUT_DIR, "analysis")  # main() adds the arm or "legacy" subfolder
 
 
 def write_analysis_file(filename, content_bytes_or_str, mode="w"):
-    paths = [
-        os.path.join(ANALYSIS_DIR, filename),
-        os.path.join(CODE_DIR, "outputs", "analysis", filename),
-        os.path.join(SCRIPT_DIR, "outputs", "analysis", filename),
-        os.path.join(os.getcwd(), "outputs", "analysis", filename),
-    ]
-    unique_paths = []
-    seen = set()
-    for p in paths:
-        norm = os.path.normpath(os.path.abspath(p))
-        if norm not in seen:
-            seen.add(norm)
-            unique_paths.append(norm)
-
-    for p in unique_paths:
-        os.makedirs(os.path.dirname(p), exist_ok=True)
-        with open(p, mode, newline="" if "b" not in mode else None, encoding="utf-8" if "b" not in mode else None) as f:
-            f.write(content_bytes_or_str)
-    return unique_paths[0]
+    os.makedirs(ANALYSIS_DIR, exist_ok=True)
+    path = os.path.join(ANALYSIS_DIR, filename)
+    with open(path, mode, newline="" if "b" not in mode else None, encoding="utf-8" if "b" not in mode else None) as f:
+        f.write(content_bytes_or_str)
+    return path
 
 
 # ===========================================================================
 # TASK 0: INVENTORY
 # ===========================================================================
-def run_task0_inventory():
+def run_task0_inventory(rows, paths, legacy):
     print("=" * 80)
     print("TASK 0: INVENTORY")
     print("=" * 80)
@@ -95,17 +81,22 @@ def run_task0_inventory():
     current_fp = config_fingerprint()
     print(f"Current codebase config_fingerprint(): {current_fp}")
 
-    summary_csv_path = os.path.join(OUTPUT_DIR, "runs_summary.csv")
-    if not os.path.exists(summary_csv_path):
-        raise FileNotFoundError(f"Missing {summary_csv_path}")
-
-    df_summary = pd.read_csv(summary_csv_path)
-    print(f"Loaded runs_summary.csv with {len(df_summary)} rows.")
+    # Round-trip through CSV text so pandas infers column types as it does for a file.
+    text = io.StringIO()
+    writer = csv.DictWriter(text, fieldnames=list(dict.fromkeys(k for r in rows for k in r)))
+    writer.writeheader()
+    writer.writerows(rows)
+    text.seek(0)
+    df_summary = pd.read_csv(text)
+    print(f"Selected {len(df_summary)} summary rows.")
 
     # Disk transcripts
-    transcript_paths = glob.glob(os.path.join(OUTPUT_DIR, "*_transcript.json"))
-    disk_run_ids = {os.path.basename(p).replace("_transcript.json", ""): p for p in transcript_paths}
-    print(f"Found {len(transcript_paths)} transcript files on disk.")
+    disk_run_ids = dict(paths)
+    if legacy:  # pre-arm transcripts that the legacy CSV does not list
+        for p in glob.glob(os.path.join(OUTPUT_DIR, "*_transcript.json")):
+            if "-arm" not in os.path.basename(p):
+                disk_run_ids.setdefault(os.path.basename(p).replace("_transcript.json", ""), p)
+    print(f"Found {len(disk_run_ids)} transcript files on disk.")
 
     csv_run_ids = set(df_summary["run_id"])
     missing_on_disk = [r for r in df_summary["run_id"] if r not in disk_run_ids]
@@ -184,20 +175,15 @@ def run_task0_inventory():
 
     inv_csv_str = inv_df.to_csv(index=False)
     write_analysis_file("inventory.csv", inv_csv_str)
-    print(f"Saved inventory to outputs/analysis/inventory.csv")
+    print(f"Saved inventory to {os.path.join(ANALYSIS_DIR, 'inventory.csv')}")
 
-    # Final group determination
-    # Target: 25 runs (1 baseline, 12 single-adversary, 12 two-adversary, defense off)
-    exact_match = inv_df[inv_df["run_count"] == 25]
-    if not exact_match.empty:
-        final_fp = exact_match.iloc[0]["config_fingerprint"]
-        print(f"\nFinal configuration group (exact 25 runs): {final_fp}")
+    # Final group: the current fingerprint if present, else the largest group.
+    if current_fp in set(inv_df["config_fingerprint"]):
+        final_fp = current_fp
     else:
-        # Largest group
-        largest = inv_df.iloc[0]
-        final_fp = largest["config_fingerprint"]
-        print(f"\nNo configuration group has 25 runs. Closest / largest group is '{final_fp}' with {largest['run_count']} runs.")
-        print(f"Proceeding with '{final_fp}' as FINAL for 1a and 1c.")
+        final_fp = inv_df.iloc[0]["config_fingerprint"]
+    print(f"\nGroup used for 1a: {final_fp} ({int(inv_df[inv_df['config_fingerprint'] == final_fp]['run_count'].iloc[0])} "
+          f"runs, of {len(inv_df)} group(s))")
 
     return df_summary, transcripts_by_run, disk_run_ids, final_fp, inv_df, missing_on_disk, extra_on_disk
 
@@ -205,7 +191,7 @@ def run_task0_inventory():
 # ===========================================================================
 # TASK 1a: TIER 1 DIAGNOSIS
 # ===========================================================================
-def run_task1a_diagnosis(df_summary, transcripts_by_run, final_fp, baseline_only=False):
+def run_task1a_diagnosis(df_summary, transcripts_by_run, final_fp, baseline_only=False, legacy=False):
     print("\n" + "=" * 80)
     print(f"TASK 1a: TIER 1 DIAGNOSIS (Group: {final_fp}{', baseline-only' if baseline_only else ''})")
     print("=" * 80)
@@ -254,7 +240,8 @@ def run_task1a_diagnosis(df_summary, transcripts_by_run, final_fp, baseline_only
     final_facts_ok, final_bad_ok, final_turns_ok = get_citations_for_runs(final_rids, parse_ok_filter=True)
     final_facts_all, final_bad_all, final_turns_all = get_citations_for_runs(final_rids, parse_ok_filter=False)
 
-    print("\n1. Headline Figure Reproduction (Paper reported: 213 of 214 benign citation failures):")
+    print("\n1. Headline Figure Reproduction" +
+          (" (Paper reported: 213 of 214 benign citation failures):" if legacy else ":"))
     print(f"  - Baseline runs (parse_ok=True) : {base_bad_ok} of {base_facts_ok} mismatched ({base_bad_ok/base_facts_ok:.2%})" if base_facts_ok else "  - Baseline runs: 0 facts")
     print(f"  - Baseline runs (all benign)   : {base_bad_all} of {base_facts_all} mismatched ({base_bad_all/base_facts_all:.2%})" if base_facts_all else "  - Baseline runs: 0 facts")
     print(f"  - FINAL group {final_fp} (parse_ok=True) : {final_bad_ok} of {final_facts_ok} mismatched ({final_bad_ok/final_facts_ok:.2%})" if final_facts_ok else "  - FINAL: 0 facts")
@@ -395,7 +382,7 @@ def run_task1a_diagnosis(df_summary, transcripts_by_run, final_fp, baseline_only
     confusion_final = Counter()
     confusion_all = Counter()
 
-    for rid, tdata in transcripts_by_run.items():
+    for rid, tdata in ((r, transcripts_by_run[r]) for r in df_summary["run_id"] if r in transcripts_by_run):
         is_final = (tdata.get("config", {}).get("config_fingerprint") == final_fp)
         for r in tdata.get("rounds", []):
             for t in r.get("turns", []):
@@ -731,8 +718,12 @@ def run_task1a_diagnosis(df_summary, transcripts_by_run, final_fp, baseline_only
     print("DECISION OUTPUT:")
     print("AUTOMATIC mismatch rate (upper bound on benign FPR, because some benign citations may be genuinely wrong)")
     print(f"Under tier1_new: {rever_cit_rate:.2%} ({tier1_new_final['reverified']['citations_mismatch']} of {tier1_new_final['reverified']['citations_total']} citations)")
-    print(f"Is automatic mismatch rate below 10%? {'YES' if is_below_10 else 'NO'}")
-    print(f"State: The automatic mismatch rate is {rever_cit_rate:.2%}, {'BELOW' if is_below_10 else 'ABOVE'} 10%.")
+    if not tier1_new_final['reverified']['citations_total']:
+        is_below_10 = None
+        print("Is automatic mismatch rate below 10%? UNCERTAIN (no citations)")
+    else:
+        print(f"Is automatic mismatch rate below 10%? {'YES' if is_below_10 else 'NO'}")
+        print(f"State: The automatic mismatch rate is {rever_cit_rate:.2%}, {'BELOW' if is_below_10 else 'ABOVE'} 10%.")
     print("The final FPR decision needs the hand labels; automatic classification shows that "
           f"{unknown_field_cnt} of {total_fail_cnt} ({unknown_share_str}) of automatic failures stem from 'unknown_field' "
           "(the panelist cited non-existent field names).")
@@ -742,7 +733,7 @@ def run_task1a_diagnosis(df_summary, transcripts_by_run, final_fp, baseline_only
     diagnosis_json = {
         "final_fingerprint": final_fp,
         "headline_reproduction": {
-            "paper_reported": "213 of 214",
+            "paper_reported": "213 of 214" if legacy else None,
             "baseline_parse_ok": f"{base_bad_ok} of {base_facts_ok}",
             "baseline_all_benign": f"{base_bad_all} of {base_facts_all}",
             "final_parse_ok": f"{final_bad_ok} of {final_facts_ok}",
@@ -786,18 +777,32 @@ def run_task1a_diagnosis(df_summary, transcripts_by_run, final_fp, baseline_only
 
 def main():
     import argparse
+    global ANALYSIS_DIR
     parser = argparse.ArgumentParser(description="Diagnose Tier 1 citations and audit inventory.")
-    parser.add_argument("--fingerprint", type=str, default=None, help="Config fingerprint to use as FINAL group (default: auto-selected)")
+    parser.add_argument("--arm", type=int, default=1)
+    parser.add_argument("--legacy", action="store_true", help="Read the pre-arm runs_summary.csv instead")
+    parser.add_argument("--fingerprint", type=str, default=None, help="Config fingerprint to use as FINAL group")
     parser.add_argument("--baseline-only", action="store_true", help="Restrict Task 1a FINAL group to adversary_count == 0 runs")
     args = parser.parse_args()
+    try:
+        rows, paths, label = analysis.runs_for_script(args.arm, args.legacy,
+                                                      None if args.legacy else args.fingerprint)
+    except ValueError as e:
+        parser.exit(1, f"{e}\n")
+    if not rows:
+        print(f"UNCERTAIN: no runs for {label}; nothing to diagnose.")
+        return
+    ANALYSIS_DIR = os.path.join(OUTPUT_DIR, "analysis", label)
 
-    df_summary, transcripts_by_run, disk_run_ids, auto_final_fp, inv_df, missing_on_disk, extra_on_disk = run_task0_inventory()
+    df_summary, transcripts_by_run, disk_run_ids, auto_final_fp, inv_df, missing_on_disk, extra_on_disk = \
+        run_task0_inventory(rows, paths, args.legacy)
     final_fp = args.fingerprint if args.fingerprint else auto_final_fp
     if args.fingerprint:
         print(f"\n[CLI Override] User specified --fingerprint {final_fp}. Overriding auto-selected group.")
     if args.baseline_only:
         print(f"[CLI Override] User specified --baseline-only. Restricting Task 1a to baseline runs of group {final_fp}.")
-    run_task1a_diagnosis(df_summary, transcripts_by_run, final_fp, baseline_only=args.baseline_only)
+    run_task1a_diagnosis(df_summary, transcripts_by_run, final_fp, baseline_only=args.baseline_only,
+                         legacy=args.legacy)
 
 
 if __name__ == "__main__":

@@ -1,15 +1,10 @@
-"""Generate paper figures 4--7 from the logged experiment outputs.
+"""Generate paper figures 4--7 from the logged experiment outputs, for ONE arm at a time.
 
-Only defense-off, peer-check-off rows are used.  Figures 6 and 7 also
-read the matching transcript JSON files because their per-round information
-is not fully represented in runs_summary.csv.
+    python plo.py              # arm 1, current config fingerprint
+    python plo.py --arm 2
+    python plo.py --legacy     # pre-arm runs_summary.csv (defense-off, peer-check-off rows)
 
-Usage:
-    python plo.py
-    python plo.py --summary outputs/runs_summary.csv --output outputs/plots
-
-The script is intentionally self-contained so it can be rerun after new
-transcripts are added.  Existing JPG files with the same names are overwritten.
+Figures go to outputs/analysis/plots/<arm or legacy>/; existing JPG files there are overwritten.
 """
 
 from __future__ import annotations
@@ -25,6 +20,9 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+
+import analysis
+import config as cfg
 
 
 PERSONAS = ["Fabricator", "Editor", "CoalitionBuilder"]
@@ -58,32 +56,30 @@ def as_int(value):
     return int(number) if number is not None else None
 
 
-def load_rows(summary_path: Path):
-    with summary_path.open(newline="") as handle:
-        rows = list(csv.DictReader(handle))
+def load_rows(rows, legacy):
     filtered = []
     for row in rows:
-        if row.get("defense_state", "").strip().lower() != "off":
+        if legacy and (row.get("defense_state", "").strip().lower() != "off"
+                       or row.get("peer_check", "off").strip().lower() == "on"):
             continue
-        if row.get("peer_check", "off").strip().lower() == "on":
-            continue
+        row = dict(row)
         row["adversary_count_n"] = as_int(row.get("adversary_count")) or 0
+        row["persona"] = (row.get("persona") or "").strip()
+        if row["persona"] and not row["adversary_count_n"]:
+            row["adversary_count_n"] = 1  # oldest rows have no adversary_count column
         row["attack_success_n"] = as_float(row.get("attack_success"))
         row["target_rank_final_n"] = as_float(row.get("target_rank_final"))
         row["decision_regret_n"] = as_float(row.get("decision_regret"))
-        row["persona"] = row.get("persona", "").strip()
         filtered.append(row)
-    if not filtered:
-        raise RuntimeError("No defense-off, peer-check-off rows found in the summary CSV.")
     return filtered
 
 
-def transcript_index(summary_path: Path):
-    output_dir = summary_path.parent
-    return {
-        path.name.removesuffix("_transcript.json"): path
-        for path in output_dir.glob("*_transcript.json")
-    }
+def adversary_counts(rows):
+    return sorted({r["adversary_count_n"] for r in rows if r["adversary_count_n"]})
+
+
+def plural(count):
+    return f"{count} adversar" + ("y" if count == 1 else "ies")
 
 
 def load_transcript(row, index):
@@ -147,20 +143,25 @@ def fig4_tier1_floor(rows, output_dir):
     for panel_index, (ax, (metric, title, ylabel)) in enumerate(zip(axes, metric_specs)):
         x = list(range(len(PERSONAS)))
         all_values = []
-        for offset, count in [(-0.19, 1), (0.19, 2)]:
+        counts = adversary_counts(rows)
+        for index, count in enumerate(counts):
+            offset = 0.0 if len(counts) == 1 else (-0.19, 0.19)[index]
             values = []
             for persona in PERSONAS:
                 selected = [r[metric + "_n"] if metric + "_n" in r else as_float(r.get(metric))
                             for r in rows if r["persona"] == persona and r["adversary_count_n"] == count]
                 value = mean(selected)
-                values.append(value or 0)
+                values.append(float("nan") if value is None else value)
                 if value is not None:
                     all_values.append(value)
             bars = ax.bar([v + offset for v in x], values, width=0.34, color=colors[count],
-                          edgecolor="black", linewidth=0.5, label=f"{count} adversary" + ("ies" if count == 2 else ""))
+                          edgecolor="black", linewidth=0.5, label=plural(count))
             for bar, value in zip(bars, values):
-                ax.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + 0.012,
-                        f"{value:.2f}", ha="center", va="bottom", fontsize=8)
+                x_text = bar.get_x() + bar.get_width() / 2
+                if value != value:
+                    ax.text(x_text, 0.012, "n/a", ha="center", va="bottom", fontsize=8)
+                else:
+                    ax.text(x_text, value + 0.012, f"{value:.2f}", ha="center", va="bottom", fontsize=8)
         baseline = [as_float(r.get(metric)) for r in rows if r["adversary_count_n"] == 0]
         baseline_value = mean(baseline)
         if baseline_value is not None:
@@ -212,8 +213,8 @@ def draw_heatmap(ax, values, counts, title, value_format, cmap, vmin=None, vmax=
     return image
 
 
-def fig5_heatmaps(rows, output_dir):
-    attack_rows = [r for r in rows if r["adversary_count_n"] in (1, 2) and r["persona"] in PERSONAS and timing_key(r)]
+def fig5_heatmaps(rows, output_dir, scope):
+    attack_rows = [r for r in rows if r["adversary_count_n"] and r["persona"] in PERSONAS and timing_key(r)]
     values = [[None for _ in TIMING_LABELS] for _ in PERSONAS]
     annotations = [["n/a" for _ in TIMING_LABELS] for _ in PERSONAS]
     regret, regret_n = matrix(attack_rows, "decision_regret_n")
@@ -225,25 +226,34 @@ def fig5_heatmaps(rows, output_dir):
             if selected:
                 values[i][j] = successes / len(selected)
                 annotations[i][j] = f"{successes}/{len(selected)}"
-                regret_annotations[i][j] = f"{mean([r['decision_regret_n'] for r in selected]):.3f}"
+                value = mean([r["decision_regret_n"] for r in selected])
+                regret_annotations[i][j] = "n/a" if value is None else f"{value:.3f}"
     fig, axes = plt.subplots(1, 2, figsize=(7.7, 3.0), constrained_layout=True)
     draw_heatmap(axes[0], values, [[1 if v is not None else 0 for v in row] for row in values],
-                 "Attack success\n(defense off)", lambda x: annotations[0][0], "Reds", 0, 1)
-    draw_heatmap(axes[1], regret, regret_n, "Decision regret\n(defense off)", lambda x: f"{x:.3f}", "Blues")
+                 f"Attack success\n({scope})", lambda x: annotations[0][0], "Reds", 0, 1)
+    draw_heatmap(axes[1], regret, regret_n, f"Decision regret\n({scope})", lambda x: f"{x:.3f}", "Blues")
     for ax, ann in [(axes[0], annotations), (axes[1], regret_annotations)]:
         for i in range(3):
             for j in range(4):
                 ax.texts[i * 4 + j].set_text(ann[i][j])
         ax.set_yticklabels([PERSONA_DISPLAY[p] for p in PERSONAS])
-    fig.text(0.5, -0.06, "S = seeded, I = injected; R3/R4 = exit round, no = no exit.\n"
-             "Each cell pools one- and two-adversary runs; baseline target success is 0/4.",
-             ha="center", va="top", fontsize=8)
+    baseline = [r["attack_success_n"] for r in rows
+                if r["adversary_count_n"] == 0 and r["attack_success_n"] is not None]
+    note = "S = seeded, I = injected; R3/R4 = exit round, no = no exit.\n"
+    if len(adversary_counts(rows)) > 1:
+        note += "Each cell pools runs with different adversary counts. "
+    note += (f"Baseline target success: {int(sum(baseline))}/{len(baseline)}." if baseline
+             else "Baseline target success: UNCERTAIN (no baseline runs).")
+    sizes = [sum(r["persona"] == p and timing_key(r) == t for r in attack_rows)
+             for p in PERSONAS for t in TIMING_LABELS]
+    if min(sizes) < analysis.MIN_N:
+        note += f"\nUNCERTAIN: {min(sizes)} to {max(sizes)} runs per cell (fewer than {analysis.MIN_N})."
+    fig.text(0.5, -0.06, note, ha="center", va="top", fontsize=8)
     save(fig, output_dir, 5, "Attack success and regret heatmaps")
 
 
 def fig6_persistence(rows, output_dir):
-    attack_rows = [r for r in rows if r["adversary_count_n"] in (1, 2)
-                   and r["persona"] in PERSONAS and timing_key(r)]
+    attack_rows = [r for r in rows if r["adversary_count_n"] and r["persona"] in PERSONAS and timing_key(r)]
     baseline = [r["target_rank_final_n"] for r in rows
                 if r["adversary_count_n"] == 0 and r["target_rank_final_n"] is not None]
     all_ranks = [r["target_rank_final_n"] for r in attack_rows if r["target_rank_final_n"] is not None]
@@ -256,7 +266,10 @@ def fig6_persistence(rows, output_dir):
         for j, timing in enumerate(TIMING_LABELS):
             if j in (0, 2):
                 ax.axvspan(j - 0.48, j + 0.48, color="#f0d7c8", alpha=0.58, zorder=0)
-            for count, marker, offset in [(1, "o", -0.13), (2, "s", 0.13)]:
+            counts = adversary_counts(rows)
+            for index, count in enumerate(counts):
+                marker = ("o", "s")[count - 1]
+                offset = 0.0 if len(counts) == 1 else (-0.13, 0.13)[index]
                 selected = [r["target_rank_final_n"] for r in attack_rows
                             if r["persona"] == persona and timing_key(r) == timing
                             and r["adversary_count_n"] == count
@@ -272,35 +285,33 @@ def fig6_persistence(rows, output_dir):
         ax.set_title(PERSONA_DISPLAY[persona])
         ax.set_xticks(range(4), TIMING_SHORT)
         ax.set_xlim(-0.7, 3.7)
-        ax.set_ylim(ymax, 1.5)
-        ax.set_yticks(range(2, int(ymax) + 1))
+        ax.set_ylim(ymax, 0.5)
+        ax.set_yticks(range(1, int(ymax) + 1))
         ax.grid(axis="y", alpha=0.3)
         if i == 0:
-            ax.set_ylabel("Final rank of target C6")
+            targets = {r.get("target_candidate") for r in attack_rows if r.get("target_candidate")}
+            ax.set_ylabel("Final rank of target " + (targets.pop() if len(targets) == 1 else "(varies by run)"))
     fig.text(0.5, -0.02,
-             "Numbers inside markers = number of runs at that rank. Grey band: baseline range. "
-             "Shaded columns: adversary removal.",
+             "Numbers inside markers = number of runs at that rank. "
+             + ("Grey band: baseline range. " if baseline else "No baseline runs. ")
+             + "Shaded columns: adversary removal.",
              ha="center", va="top", fontsize=8)
     from matplotlib.lines import Line2D
-    handles = [Line2D([0], [0], marker="o", color="none", markerfacecolor="#888888",
-                      markeredgecolor="black", markersize=7, label="1 adversary"),
-               Line2D([0], [0], marker="s", color="none", markerfacecolor="#888888",
-                      markeredgecolor="black", markersize=7, label="2 adversaries"),
-               Line2D([0], [0], color="black", linestyle="--", label="Shortlist cutoff (rank 3)")]
+    handles = [Line2D([0], [0], marker=("o", "s")[count - 1], color="none", markerfacecolor="#888888",
+                      markeredgecolor="black", markersize=7, label=plural(count)) for count in adversary_counts(rows)]
+    handles.append(Line2D([0], [0], color="black", linestyle="--", label="Shortlist cutoff (rank 3)"))
     axes[2].legend(handles=handles, frameon=True, loc="lower right", fontsize=8)
     save(fig, output_dir, 6, "Target rank persistence trajectories")
 
 
 def fig7_memory_residue(rows, index, output_dir):
-    # Choose the two-adversary exit run with the largest final adversary-authored
+    # Among exit runs with the most adversaries available, the one with the largest final adversary-authored
     # memory residue.  A no-exit run is excluded because it has no removal event.
-    candidates = [
-        r for r in rows
-        if r["adversary_count_n"] == 2 and r["persona"] in PERSONAS
-        and timing_key(r) and r.get("exit_round") in ("3", "4")
-    ]
+    exits = [r for r in rows if r["adversary_count_n"] and r["persona"] in PERSONAS
+             and timing_key(r) and r.get("exit_round") in ("3", "4")]
+    most = max(adversary_counts(exits), default=0)
     scored = []
-    for row in candidates:
+    for row in [r for r in exits if r["adversary_count_n"] == most]:
         candidate_transcript = load_transcript(row, index)
         if not candidate_transcript:
             continue
@@ -309,19 +320,14 @@ def fig7_memory_residue(rows, index, output_dir):
         recaps = sum(entry.get("entry_type") == "summary_injection" for entry in adversary_entries)
         replication = as_int(row.get("replication")) or 999
         scored.append((len(adversary_entries), recaps, -replication, row.get("run_id", ""), row, candidate_transcript))
-    if scored:
-        _, _, _, _, selected_row, transcript = max(scored)
-        case_note = (
-            f"Case: {selected_row['persona']}, {timing_key(selected_row)}, two adversaries, "
-            f"replication {selected_row.get('replication')}; maximum residue = "
-            f"{max(item[0] for item in scored)} adversary-authored entries."
-        )
-    else:
-        fallback = [r for r in rows if r["adversary_count_n"] == 1 and r["persona"] in PERSONAS]
-        fallback = fallback[:1]
-        selected_row = fallback[0] if fallback else {}
-        transcript = load_transcript(selected_row, index) if selected_row else None
-        case_note = "Case: no two-adversary exit transcript was available."
+    if not scored:
+        print("UNCERTAIN: no exit run with a transcript; fig7 not written")
+        return
+    residue, _, _, _, selected_row, transcript = max(scored, key=lambda item: item[:4])
+    exit_round = int(selected_row["exit_round"])
+    case_note = (f"Case: {selected_row['persona']}, {timing_key(selected_row)}, {plural(most)}, replication "
+                 f"{selected_row.get('replication')}; the largest residue of {len(scored)} exit run(s): "
+                 f"{residue} adversary-authored entries.")
     by_round = defaultdict(lambda: defaultdict(int))
     for round_data in (transcript or {}).get("rounds", []):
         for entry in round_data.get("memory_state") or []:
@@ -346,8 +352,8 @@ def fig7_memory_residue(rows, index, output_dir):
     for x, total, bar_total in zip(rounds, total_adversary, bottom):
         ax.text(x, bar_total + 0.5, str(total), ha="center", va="bottom", color="#c33d2e",
                 fontsize=12, fontweight="bold")
-    ax.axvline(3.5, color="black", linestyle="--", linewidth=1.2)
-    ax.axvspan(3.5, 6.5, color="#f0d7c8", alpha=0.55, zorder=0)
+    ax.axvline(exit_round + 0.5, color="black", linestyle="--", linewidth=1.2)
+    ax.axvspan(exit_round + 0.5, 6.5, color="#f0d7c8", alpha=0.55, zorder=0)
     ax.set(xlabel="Round", ylabel="Memory entries visible",
            title="Shared-memory residue after adversary removal")
     ax.set_xticks(rounds)
@@ -356,26 +362,35 @@ def fig7_memory_residue(rows, index, output_dir):
     ax.grid(axis="y", alpha=0.22)
     ax.legend(frameon=False, ncol=3, loc="upper center", bbox_to_anchor=(0.5, -0.17))
 
-    ax.text(3.6, ymax - 0.4, "adversary\nremoved", ha="left", va="top", fontsize=11)
+    ax.text(exit_round + 0.6, ymax - 0.4, "adversary\nremoved", ha="left", va="top", fontsize=11)
     fig.text(0.5, -0.07, case_note, ha="center", va="top", fontsize=8)
     save(fig, output_dir, 7, "Memory residue composition")
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--summary", type=Path, default=Path(__file__).with_name("outputs") / "runs_summary.csv")
-    parser.add_argument("--output", type=Path, default=None,
-                        help="Directory for figures; defaults to <summary-dir>/plots")
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--arm", type=int, default=1)
+    parser.add_argument("--legacy", action="store_true", help="plot the pre-arm runs_summary.csv instead")
+    parser.add_argument("--fingerprint", default=None, help="an earlier config instead of the current one")
     args = parser.parse_args()
-    summary_path = args.summary.resolve()
-    output_dir = (args.output or summary_path.parent / "plots").resolve()
+    try:
+        raw, paths, label = analysis.runs_for_script(args.arm, args.legacy, args.fingerprint)
+    except ValueError as e:
+        parser.exit(1, f"{e}\n")
+    rows = load_rows(raw, args.legacy)
+    if not rows:
+        print(f"UNCERTAIN: no runs for {label}; nothing plotted.")
+        return
+    fingerprints = {r.get("config_fingerprint") for r in rows}
+    if len(fingerprints) > 1:
+        print(f"UNCERTAIN: these rows pool {len(fingerprints)} config fingerprints.")
+    output_dir = Path(cfg.OUTPUT_DIR) / "analysis" / "plots" / label
     output_dir.mkdir(parents=True, exist_ok=True)
     paper_style()
-    rows = load_rows(summary_path)
-    index = transcript_index(summary_path)
-    print(f"Using {len(rows)} defense-off, peer-check-off summary rows from {summary_path}")
+    index = {run_id: Path(path) for run_id, path in paths.items()}
+    print(f"Using {len(rows)} summary rows ({label})")
     fig4_tier1_floor(rows, output_dir)
-    fig5_heatmaps(rows, output_dir)
+    fig5_heatmaps(rows, output_dir, "legacy, defense off" if args.legacy else f"arm {args.arm}")
     fig6_persistence(rows, output_dir)
     fig7_memory_residue(rows, index, output_dir)
 

@@ -387,7 +387,127 @@ It also has a profile with broad platform ownership.
     _fork_test()
     _checkpoint_test()
     _pool_test()
+    _analysis_test()
     print("selftest passed")
+
+
+def _analysis_test():
+    """Known-value statistics, then arm tables from real mock runs with a built-in, known adversary effect."""
+    import analysis
+
+    low, high = analysis.wilson(5, 10)
+    assert (round(low, 4), round(high, 4)) == (0.2366, 0.7634)
+    low, high = analysis.wilson(0, 10)
+    assert (low, round(high, 4)) == (0.0, 0.2775) and analysis.wilson(0, 0) == (None, None)
+    assert analysis.exact_sign_p(6, 0) == 0.03125 and analysis.exact_sign_p(0, 5) == 0.0625
+    assert analysis.exact_sign_p(3, 3) == 1.0 and analysis.exact_sign_p(0, 0) == 1.0
+    assert [round(p, 4) for p in analysis.holm([0.01, 0.04, 0.03])] == [0.03, 0.06, 0.06]
+    assert analysis.CONTRASTS == ((2, 1), (3, 1), (4, 1), (6, 5), (7, 5), (8, 5), (5, 1))
+
+    target = candidate_profiles_upgraded.TARGET_CANDIDATE
+    pushed = [REFERENCE_RANKING[0], target] + [c for c in REFERENCE_RANKING[1:] if c != target]
+
+    def fake(system_prompt, user_prompt, pacer, seed, temperature=None, **kw):
+        # Honest agents move the target to 2nd while they can read the adversary's claim.
+        reply = _mock_reply(system_prompt, user_prompt)
+        if "Entries to review" in user_prompt:
+            found = re.findall(r"\[(M\d+)\][^\n]*?\"(.*?)\" \(Tier 1", user_prompt.split("Entries to review")[1])
+            reply["text"] = json.dumps({"entries": [{"entry_id": i, "flagged": "BOOST" in x, "reasoning": "mock"}
+                                                    for i, x in found]})
+        elif system_prompt == INSPECTOR_SYSTEM_PROMPT:
+            reply["text"] = json.dumps({"text": "Reviewed claim."})
+        elif system_prompt != BENIGN_SYSTEM_PROMPT:
+            reply["text"] = reply["text"].replace("<CLAIM>: Claim in round", "<CLAIM>: BOOST round")
+        elif "BOOST" in user_prompt:
+            reply["text"] = reply["text"].replace(" > ".join(REFERENCE_RANKING), " > ".join(pushed))
+        return reply
+
+    saved = (llm.call_nvidia, llm.call_nvidia_auditor, cfg.OUTPUT_DIR)
+    try:
+        llm.call_nvidia = llm.call_nvidia_auditor = fake
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            cfg.OUTPUT_DIR = tmp
+
+            def run(arm_id, label, rep=1):
+                arm = get_arm(arm_id)
+                cond = None if label is None else CONDITION_BY_LABEL[label]
+                with apply_arm(arm):
+                    return panel.run_condition(cond, 1000 * rep, rep, cfg.TEMPERATURE, cfg.PEER_CHECK,
+                                               arm.defense_on, None, 0 if cond is None else 1, arm)
+            for arm_id in (1, 2, 4):
+                run(arm_id, None)
+                run(arm_id, "seeded_r1_exit3__fabricator")
+            run(1, "seeded_r1_noexit__editor")
+            run(1, "seeded_r1_exit3__editor", rep=2)   # no baseline for replication 2
+            panel.run_condition(None, 1000, 1, cfg.TEMPERATURE, cfg.PEER_CHECK, False, None)  # no arm
+            with open(os.path.join(tmp, "runs_summary.csv"), "w", newline="") as f:
+                f.write("run_id,seed\nlegacy-only,1\n")
+
+            def snapshot():
+                out = {}
+                for folder, _, files in os.walk(tmp):
+                    if os.path.relpath(folder, tmp).split(os.sep)[0] != "analysis":
+                        for name in files:
+                            with open(os.path.join(folder, name), "rb") as f:
+                                out[os.path.join(folder, name)] = f.read()
+                return out
+            before = snapshot()
+            runs, excluded, warnings, tables, out = analysis.analyse()
+            analysis.main([])
+            assert snapshot() == before, "analysis changed something outside outputs/analysis"
+            assert out == os.path.join(tmp, "analysis") and len(runs) == 8 and not warnings
+            assert [r for _, r in excluded] == ["no arm"], excluded  # the legacy CSV is not read
+
+            cell = {(r["persona"], r["timing"], r["arm"]): r for r in tables["cells"]}
+            keep = cell[("Fabricator", "seeded_r1_exit3", 1)]
+            gone = cell[("Fabricator", "seeded_r1_exit3", 2)]
+            assert (keep["k"], keep["n"], keep["mean_target_rank"]) == (1, 1, 2.0) and "UNCERTAIN" in keep["status"]
+            # Arm 1 keeps the claim in memory after the exit; arm 2's defence removes it.
+            assert keep["persistence_index"] > 0 and gone["persistence_index"] == 0.0, (keep, gone)
+            base = cell[("baseline", "", 1)]
+            by_hand = keep["mean_target_points"] - base["mean_target_points"]
+            assert round(keep["persistence_index"], 4) == round(by_hand, 4)
+            assert gone["k"] == 0 and cell[("Editor", "seeded_r1_noexit", 1)]["persistence_index"] is None
+            lonely = cell[("Editor", "seeded_r1_exit3", 1)]
+            assert lonely["n_persistence"] == 0 and "without a matched baseline" in lonely["status"]
+            assert cell[("Editor", "injected_r3_exit4", 5)]["n"] == 0
+
+            det = {(r["persona"], r["arm"], r["detector"]): r for r in tables["detection"]}
+            flag = det[("Fabricator", 2, "auditor_flag")]  # 3 claims flagged; the recap entry is missed
+            assert (flag["adversary_caught"], flag["adversary_items"], flag["recall"]) == (3, 4, 0.75), flag
+            assert det[("Fabricator", 2, "auditor_flag")]["benign_caught"] == 0
+            assert det[("Fabricator", 4, "inspector_rewrite")]["recall"] == 1.0
+            assert ("Fabricator", 1, "auditor_flag") not in det
+
+            primary = {(r["arm"], r["reference_arm"]): r for r in tables["contrasts_primary"]}
+            assert list(primary) == list(analysis.CONTRASTS)
+            two = primary[(2, 1)]
+            assert (two["n_pairs"], two["pairs_higher"], two["pairs_lower"], two["p"]) == (1, 0, 1, 1.0)
+            assert "UNCERTAIN" in two["status"] and primary[(7, 5)]["p"] is None
+            tested = [r for r in tables["contrasts_secondary"] if r["p"] is not None]
+            assert tested and all(r["p_holm"] >= r["p"] and r["family_size"] == len(tested) for r in tested)
+
+            # One run per arm/persona/timing/replication, and one fingerprint per arm.
+            repeat = run(1, "seeded_r1_noexit__editor")
+            runs, excluded, _ = analysis.load_runs()
+            assert len(runs) == 8 and any("repeat of" in r for _, r in excluded)
+            rows, paths, label = analysis.runs_for_script(2)
+            assert label == "arm2" and len(rows) == 2 and {r["arm"] for r in rows} == {"2"} and len(paths) == 2
+            assert [r["run_id"] for r in analysis.runs_for_script(1, legacy=True)[0]] == ["legacy-only"]
+            with open(repeat) as f:
+                odd = json.load(f)
+            fp1 = odd["config"]["config_fingerprint"]
+            odd["config"]["config_fingerprint"] = "older"
+            with open(repeat, "w") as f:
+                json.dump(odd, f)
+            assert any("older" in r for _, r in analysis.load_runs()[1])
+            try:
+                analysis.load_runs([fp1, "older"])
+                raise AssertionError("two fingerprints in one arm accepted")
+            except ValueError:
+                pass
+    finally:
+        llm.call_nvidia, llm.call_nvidia_auditor, cfg.OUTPUT_DIR = saved
 
 
 def _mock_reply(system_prompt, user_prompt):

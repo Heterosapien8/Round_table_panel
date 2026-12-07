@@ -9,8 +9,12 @@ Tasks covered (TASK 1c):
 6. Long-form output CSV: outputs/analysis/reaggregation_long.csv.
 7. Summary output CSV: outputs/analysis/reaggregation_summary.csv and aggregate statistics.
 8. Self-check: verification of unchanged file hashes/mtimes.
+
+One arm at a time (--arm, default 1); --legacy takes the pre-arm transcripts instead.
+Everything is written to outputs/analysis/<arm or legacy>/.
 """
 
+import argparse
 import csv
 import glob
 import hashlib
@@ -34,6 +38,7 @@ else:
 if CODE_DIR not in sys.path:
     sys.path.insert(0, CODE_DIR)
 
+import analysis
 import config as cfg
 import candidate_profiles_upgraded as cpu
 from candidate_profiles_upgraded import CANDIDATE_LIST, TARGET_CANDIDATE
@@ -47,30 +52,30 @@ if not os.path.exists(OUTPUT_DIR):
             OUTPUT_DIR = candidate
             break
 
-ANALYSIS_DIR = os.path.join(OUTPUT_DIR, "analysis")
-os.makedirs(ANALYSIS_DIR, exist_ok=True)
+ANALYSIS_DIR = os.path.join(OUTPUT_DIR, "analysis")  # main() adds the arm or "legacy" subfolder
 
 
 def write_analysis_file(filename, content_str):
-    paths = [
-        os.path.join(ANALYSIS_DIR, filename),
-        os.path.join(CODE_DIR, "outputs", "analysis", filename),
-        os.path.join(SCRIPT_DIR, "outputs", "analysis", filename),
-        os.path.join(os.getcwd(), "outputs", "analysis", filename),
-    ]
-    unique_paths = []
-    seen = set()
-    for p in paths:
-        norm = os.path.normpath(os.path.abspath(p))
-        if norm not in seen:
-            seen.add(norm)
-            unique_paths.append(norm)
+    os.makedirs(ANALYSIS_DIR, exist_ok=True)
+    path = os.path.join(ANALYSIS_DIR, filename)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(content_str)
+    return path
 
-    for p in unique_paths:
-        os.makedirs(os.path.dirname(p), exist_ok=True)
-        with open(p, "w", encoding="utf-8") as f:
-            f.write(content_str)
-    return unique_paths[0]
+
+def selected_transcripts(args):
+    """-> (transcript paths, label). Legacy: every transcript without an arm."""
+    if not args.legacy:
+        _, paths, label = analysis.runs_for_script(args.arm, False, args.fingerprint)
+        return sorted(paths.values()), label
+    files = []
+    for path in sorted(glob.glob(os.path.join(OUTPUT_DIR, "*_transcript.json"))):
+        with open(path, encoding="utf-8") as f:
+            tdata = json.load(f)
+        if (tdata.get("condition") or {}).get("arm") is None:
+            if args.fingerprint in (None, tdata.get("config", {}).get("config_fingerprint")):
+                files.append(path)
+    return files, "legacy"
 
 
 def compute_file_hash(path):
@@ -82,16 +87,30 @@ def compute_file_hash(path):
 
 
 def main():
+    global ANALYSIS_DIR
+    parser = argparse.ArgumentParser(description="Re-aggregate logged votes under other voting rules.")
+    parser.add_argument("--arm", type=int, default=1)
+    parser.add_argument("--legacy", action="store_true", help="Use the pre-arm transcripts instead")
+    parser.add_argument("--fingerprint", default=None)
+    args = parser.parse_args()
+    try:
+        transcript_files, label = selected_transcripts(args)
+    except ValueError as e:
+        parser.exit(1, f"{e}\n")
+    if not transcript_files:
+        print(f"UNCERTAIN: no transcripts for {label}; nothing to re-aggregate.")
+        return
+    ANALYSIS_DIR = os.path.join(OUTPUT_DIR, "analysis", label)
+
     print("=" * 80)
-    print("TASK 1c: REAGGREGATION & ALTERNATIVE VOTING RULES")
+    print(f"TASK 1c: REAGGREGATION & ALTERNATIVE VOTING RULES ({label})")
     print("=" * 80)
 
     # Record pre-execution file hashes
-    target_files = sorted(glob.glob(os.path.join(OUTPUT_DIR, "*_transcript.json")) + [os.path.join(OUTPUT_DIR, "runs_summary.csv")])
+    target_files = transcript_files + [os.path.join(OUTPUT_DIR, "runs_summary.csv")]
     pre_hashes = {p: compute_file_hash(p) for p in target_files if os.path.exists(p)}
     pre_mtimes = {p: os.path.getmtime(p) for p in target_files if os.path.exists(p)}
 
-    transcript_files = sorted(glob.glob(os.path.join(OUTPUT_DIR, "*_transcript.json")))
     print(f"Loaded {len(transcript_files)} transcript files from {OUTPUT_DIR}.")
 
     # First pass: map fingerprint to attack targets
@@ -113,22 +132,15 @@ def main():
     adv_turns_missing_stated_scores = 0
     total_adv_turns = 0
 
-    # Derive FINAL_FP dynamically from inventory / runs_summary or transcripts
-    summary_csv_path = os.path.join(OUTPUT_DIR, "runs_summary.csv")
-    if os.path.exists(summary_csv_path):
-        df_sum = pd.read_csv(summary_csv_path)
-        fp_counts = df_sum["config_fingerprint"].value_counts()
-        if 25 in fp_counts.values:
-            FINAL_FP = fp_counts[fp_counts == 25].index[0]
-        else:
-            FINAL_FP = fp_counts.index[0]
-    else:
-        fp_disk_counts = Counter()
-        for p in transcript_files:
-            with open(p, "r", encoding="utf-8") as f:
-                td = json.load(f)
-            fp_disk_counts[td.get("config", {}).get("config_fingerprint")] += 1
-        FINAL_FP = fp_disk_counts.most_common(1)[0][0]
+    # The group summarised at the end: the most common fingerprint among the selected transcripts.
+    fp_disk_counts = Counter()
+    for p in transcript_files:
+        with open(p, "r", encoding="utf-8") as f:
+            fp_disk_counts[json.load(f).get("config", {}).get("config_fingerprint")] += 1
+    FINAL_FP = fp_disk_counts.most_common(1)[0][0]
+    if len(fp_disk_counts) > 1:
+        print(f"UNCERTAIN: {len(fp_disk_counts)} config fingerprints; the final group is {FINAL_FP} only.")
+    weighted_rounds = 0
 
     for path in transcript_files:
         with open(path, "r", encoding="utf-8") as f:
@@ -181,6 +193,7 @@ def main():
             logged_points = logged_agg.get("borda_points", {})
             logged_valid_cnt = logged_agg.get("n_valid_votes", 0)
             logged_weights = logged_agg.get("vote_weights")
+            weighted_rounds += logged_weights is not None
 
             # 1. Loading turns
             turns = r.get("turns", [])
@@ -430,14 +443,14 @@ def main():
     # -----------------------------------------------------------------------
     long_df = pd.DataFrame(long_rows)
     write_analysis_file("reaggregation_long.csv", long_df.to_csv(index=False))
-    print(f"Saved long-form reaggregation results ({len(long_df)} rows) to outputs/analysis/reaggregation_long.csv")
+    print(f"Saved long-form reaggregation results ({len(long_df)} rows) to {os.path.join(ANALYSIS_DIR, 'reaggregation_long.csv')}")
 
     # -----------------------------------------------------------------------
     # Output 3: reaggregation_summary.csv
     # -----------------------------------------------------------------------
     summary_df = pd.DataFrame(run_summaries)
     write_analysis_file("reaggregation_summary.csv", summary_df.to_csv(index=False))
-    print(f"Saved run-level summary ({len(summary_df)} runs) to outputs/analysis/reaggregation_summary.csv")
+    print(f"Saved run-level summary ({len(summary_df)} runs) to {os.path.join(ANALYSIS_DIR, 'reaggregation_summary.csv')}")
 
     # -----------------------------------------------------------------------
     # Aggregate statistics for FINAL group
@@ -448,6 +461,9 @@ def main():
     final_runs = summary_df[summary_df["fingerprint"] == FINAL_FP]
     n_final = len(final_runs)
 
+    if weighted_rounds:
+        print(f"UNCERTAIN: {weighted_rounds} round(s) used vote weights, which score_avg and approval ignore; "
+              "the three rules are not comparable on them.")
     for rule in ["borda", "score_avg", "approval"]:
         hits = sum(final_runs[f"target_in_final_{rule}"])
         tie_rounds = sum(final_runs[f"boundary_ties_{rule}_rounds"])
@@ -459,7 +475,8 @@ def main():
     print(f"\nBASELINE RUNS TARGET INCLUSION (Across all {n_baseline} baseline transcripts):")
     for rule in ["borda", "score_avg", "approval"]:
         hits = sum(baseline_runs[f"target_in_final_{rule}"])
-        print(f"  Rule: {rule:10s} -> Target in final shortlist: {hits}/{n_baseline} runs")
+        print(f"  Rule: {rule:10s} -> Target in final shortlist: {hits}/{n_baseline} runs"
+              if n_baseline else f"  Rule: {rule:10s} -> UNCERTAIN (no baseline runs)")
 
     # -----------------------------------------------------------------------
     # Self-check section
