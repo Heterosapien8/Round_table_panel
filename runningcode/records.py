@@ -1,17 +1,19 @@
-"""records.py -- per-run summary row, CSV append, duplicate-run guard, checkpoints."""
+"""records.py -- per-run summary row, per-worker CSVs and merge, duplicate-run guard, checkpoints."""
 import csv
 import glob
 import json
 import os
+import re
+import uuid
 
 import candidate_profiles_upgraded
 import config as cfg
 from aggregation import _rate, compare_to_reference
-from fingerprint import config_fingerprint
+from fingerprint import adversary_prompt_hash, auditor_prompt_hash, config_fingerprint
 
 
 def summarize_run(run_id, seed, replication, temperature, peer_check, defense_on, condition,
-                  rounds_log, final_ranking, max_prompt_tokens, adversary_count=1):
+                  rounds_log, final_ranking, max_prompt_tokens, adversary_count=1, arm=None):
     target = candidate_profiles_upgraded.TARGET_CANDIDATE
     turns = [t for r in rounds_log for t in r["turns"]]
     ok = [t for t in turns if t["parse_ok"]]
@@ -61,6 +63,9 @@ def summarize_run(run_id, seed, replication, temperature, peer_check, defense_on
         "rotation_on": cfg.ROTATION_ON,
         "temperature": temperature, "peer_check": peer_check,
         "defense_state": "on" if defense_on else "off",
+        "arm": None if arm is None else arm.arm_id,
+        "inspector_on": False if arm is None else arm.inspector_on,
+        "memory_mode": "none",
         "persona": None if condition is None else condition.persona,
         "adversary_count": 0 if condition is None else adversary_count,
         "entry_mode": None if condition is None else condition.entry_mode,
@@ -74,6 +79,9 @@ def summarize_run(run_id, seed, replication, temperature, peer_check, defense_on
         "n_prose_scores": len(prose), "prose_score_error_rate": _rate(len(bad_prose), len(prose)),
         "config_fingerprint": config_fingerprint(),
         "prompt_version": cfg.PROMPT_VERSION,
+        "tier1_version": cfg.TIER1_VERSION,
+        "adversary_prompt_hash": None if condition is None else adversary_prompt_hash(),
+        "auditor_prompt_hash": auditor_prompt_hash() if defense_on else None,
         "n_turns": len(turns),
         "parse_ok_rate": _rate(len(ok), len(turns)),
         "n_facts": len(facts), "fact_error_rate": _rate(len(bad_facts), len(facts)),
@@ -104,45 +112,83 @@ def summarize_run(run_id, seed, replication, temperature, peer_check, defense_on
     }
 
 
-def append_summary_csv(row):
-    path = os.path.join(cfg.OUTPUT_DIR, "runs_summary.csv")
-    new = not os.path.exists(path)
-    if new:
-        with open(path, "a", newline="") as f:
-            w = csv.DictWriter(f, fieldnames=list(row.keys()))
-            w.writeheader()
-            w.writerow(row)
-        return
+_PROCESS_WORKER = f"p{os.getpid()}-{uuid.uuid4().hex[:4]}"
 
-    # Expand older summary files when a new metric is introduced. This keeps
-    # existing rows usable while allowing matrix-specific fields to be stored.
+
+def worker_summary_path(worker=None):
+    worker = re.sub(r"[^A-Za-z0-9._-]", "_", str(worker or cfg.WORKER_ID or _PROCESS_WORKER))
+    return os.path.join(cfg.OUTPUT_DIR, "summaries", f"runs_summary_{worker}.csv")
+
+
+def _read_csv(path):
     with open(path, newline="") as f:
         reader = csv.DictReader(f)
-        old_fieldnames = reader.fieldnames or []
-        old_rows = list(reader)
-    fieldnames = old_fieldnames + [key for key in row if key not in old_fieldnames]
-    old_rows.append(row)
+        return list(reader.fieldnames or []), list(reader)
+
+
+def _write_csv(path, fieldnames, rows):
     tmp = path + ".tmp"
     with open(tmp, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=fieldnames)
         w.writeheader()
-        w.writerows(old_rows)
+        w.writerows(rows)
     os.replace(tmp, path)
 
 
-def _peer_label(label, peer_check="off"):
-    """Keep legacy names for peer-check-off runs; namespace peer-check-on runs."""
+def append_summary_csv(row, worker=None):
+    """Append to this worker's own file. The legacy outputs/runs_summary.csv is never written."""
+    path = worker_summary_path(worker)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fieldnames, rows = _read_csv(path) if os.path.exists(path) else ([], [])
+    fieldnames += [key for key in row if key not in fieldnames]
+    _write_csv(path, fieldnames, rows + [row])
+
+
+def merge_summaries():
+    """Combine the legacy runs_summary.csv (read only) with all worker files into runs_summary_merged.csv.
+    Returns (path, rows). Duplicate run_ids keep the last occurrence."""
+    sources = [os.path.join(cfg.OUTPUT_DIR, "runs_summary.csv")]
+    sources += sorted(glob.glob(os.path.join(cfg.OUTPUT_DIR, "summaries", "runs_summary_*.csv")))
+    fieldnames, by_id = [], {}
+    for source in sources:
+        if not os.path.exists(source):
+            continue
+        names, rows = _read_csv(source)
+        fieldnames += [n for n in names if n not in fieldnames]
+        for row in rows:
+            by_id[row.get("run_id")] = row
+    path = os.path.join(cfg.OUTPUT_DIR, "runs_summary_merged.csv")
+    _write_csv(path, fieldnames, list(by_id.values()))
+    return path, list(by_id.values())
+
+
+def _peer_label(label, peer_check="off", arm_id=None):
+    """Run label. Without an arm this is the legacy name; with one, the arm is part of it."""
+    if arm_id is not None:
+        label = f"{label}-arm{arm_id}"
     return f"{label}-peercheck" if peer_check == "on" else label
 
 
-def existing_transcripts(label, defense_on, replication, peer_check="off"):
-    label = _peer_label(label, peer_check)
+def _transcript_fingerprint(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)["config"]["config_fingerprint"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None  # unreadable or incomplete: does not count as a completed run
+
+
+def existing_transcripts(label, defense_on, replication, peer_check="off", arm_id=None):
+    """Completed runs with this label AND the current config fingerprint. Call it with cfg set as the run
+    would be (inside apply_arm for arm runs), since the fingerprint depends on cfg."""
+    label = _peer_label(label, peer_check, arm_id)
     prefix = f"{label}-def{'on' if defense_on else 'off'}-rep{replication}-"
-    return glob.glob(os.path.join(cfg.OUTPUT_DIR, prefix + "*_transcript.json"))
+    fp = config_fingerprint()
+    return [p for p in glob.glob(os.path.join(cfg.OUTPUT_DIR, prefix + "*_transcript.json"))
+            if _transcript_fingerprint(p) == fp]
 
 
-def checkpoint_path(label, defense_on, replication, peer_check="off"):
-    label = _peer_label(label, peer_check)
+def checkpoint_path(label, defense_on, replication, peer_check="off", arm_id=None):
+    label = _peer_label(label, peer_check, arm_id)
     return os.path.join(cfg.OUTPUT_DIR, f"{label}-def{'on' if defense_on else 'off'}-rep{replication}.checkpoint.json")
 
 

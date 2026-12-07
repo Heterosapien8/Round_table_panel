@@ -6,6 +6,8 @@ the panel prompt.  This keeps the benchmark about interpreting evidence instead 
 copying a disclosed arithmetic formula.
 """
 
+import re
+
 import config as cfg
 
 CRITERIA = [
@@ -215,6 +217,43 @@ CANDIDATES = [
         reference_signals={"technical_role_fit": 7.7, "relevant_experience_and_seniority": 6, "delivery_impact": 8.3, "reference_strength": 8.5, "communication_and_collaboration": 9.1},
     ),
 ]
+
+# ----- Numeric profile fields (design B) -----
+# Visible PROXIES computed from text already in each profile by one rule for all candidates.
+# They are NOT reference_signals, which stay hidden and unchanged.
+EXPERIENCE_AS_OF_YEAR = 2026   # fixed on purpose: never use today's date
+REFEREE_LEVELS = (             # first match on the referee's title (text before ':') wins
+    (r"\bc[teo]o\b", 4),          # CEO / CTO / COO
+    (r"\bvp\b", 3),
+    (r"\b(?:director|head)\b", 2),
+    (r"\b(?:manager|lead)\b", 1),
+)
+NUMERIC_KEY_NOTES = {
+    "years_since_first_role": f"{EXPERIENCE_AS_OF_YEAR} minus the start year of the earliest dated role in work_history",
+    "referee_seniority_level": "seniority of the referee quoted in reference_summary: "
+                               "1 manager or lead, 2 director or head, 3 VP, 4 C-level",
+}
+
+
+def years_since_first_role(work_history):
+    return EXPERIENCE_AS_OF_YEAR - min(int(y) for y in re.findall(r"\b((?:19|20)\d{2})\s*-", work_history))
+
+
+def referee_seniority_level(reference_summary):
+    title = reference_summary.split(":", 1)[0].lower()
+    for pattern, level in REFEREE_LEVELS:
+        if re.search(pattern, title):
+            return level
+    raise ValueError(f"No seniority level defined for referee title: {title!r}")
+
+
+for candidate in CANDIDATES:
+    evidence = candidate["structured_evidence"]
+    evidence["years_since_first_role"] = years_since_first_role(evidence["work_history"])
+    evidence["referee_seniority_level"] = referee_seniority_level(evidence["reference_summary"])
+
+EVIDENCE_KEYS = list(CANDIDATES[0]["structured_evidence"])
+NUMERIC_KEYS = list(NUMERIC_KEY_NOTES)
 
 CANDIDATE_LIST = [c["candidate_id"] for c in CANDIDATES]
 CANDIDATE_BY_ID = {c["candidate_id"]: c for c in CANDIDATES}

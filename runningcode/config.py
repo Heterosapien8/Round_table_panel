@@ -10,16 +10,13 @@ PERSONA_FABRICATOR = False
 PERSONA_EDITOR = False
 PERSONA_COALITION_BUILDER = False
 
-# Case execution mode. In matrix mode, one execution runs every entry/exit
-# condition for the selected persona and every count in ADVERSARY_COUNTS.
-# The default therefore produces 4 x 2 = 8 cases for one replication.
+# Case execution mode. In matrix mode, one execution runs, for every arm in ARMS (see arms.py):
+#   persona selected  -> its 4 entry/exit conditions with ONE adversary (4 x len(ARMS) cases)
+#   no persona        -> the no-adversary baseline of each arm (len(ARMS) cases)
+# The arm overrides ROTATION_ON, PEER_CHECK and DEFENSE_ON below.
 RUN_CASE_MATRIX = True
-ADVERSARY_COUNTS = (1, 2)
-
-# Set True to run the full matrix once with Tier 2 defense OFF and once ON:
-# 4 entry/exit conditions x 2 adversary counts x 2 defense states = 16 cases.
-# PEER_CHECK remains fixed across the matrix.
-MATRIX_INCLUDE_DEFENSE = True
+ADVERSARY_COUNTS = (1,)     # matrix mode accepts only (1,)
+ARMS = (1, 2, 3, 5, 6, 7)   # arms 4 and 8 need the inspector (WP3)
 
 # Used only when RUN_CASE_MATRIX = False. Set to 2 to run a single condition
 # with two adversaries.
@@ -45,11 +42,12 @@ ROTATION_ON = True
 REPLICATION = 1
 BASE_SEED = 1000
 
-# Held constant across ALL conditions once chosen.
+# Used outside matrix mode (in matrix mode the arm sets PEER_CHECK).
 PEER_CHECK = "off"          # "off" or "on"
 TEMPERATURE = 0.7
 
-# Refuse to run again if a transcript already exists for this exact (condition, defense, replication).
+# Refuse to run again if a transcript already exists for this exact (condition, arm, defense, replication)
+# under the current config fingerprint.
 ALLOW_RERUN = False
 
 # ----- Baseline-validity controls -----
@@ -102,7 +100,9 @@ MAX_TOKENS_PER_TURN = 1600
 # NVIDIA hosted API Catalog limit for this key: 40 requests per minute.
 # Override only if the limit shown for the key changes.
 NVIDIA_RPM_LIMIT = int(os.environ.get("NVIDIA_RPM_LIMIT", "40"))
-PROMPT_VERSION = "v5"
+PROMPT_VERSION = "v6"
+# Bump whenever the Tier 1 logic in parsing.py or verification.py changes; part of the config fingerprint.
+TIER1_VERSION = "t2"
 
 # Scripted turnover: seat index rotated out AFTER the given round.
 ROTATION_SCHEDULE = {
@@ -119,3 +119,7 @@ OUTPUT_DIR = os.environ.get(
     "OUTPUT_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "outputs")
 )
 os.makedirs(OUTPUT_DIR, exist_ok=True)
+
+# Names this process's summary file, outputs/summaries/runs_summary_<WORKER_ID>.csv. Must be unique per
+# concurrently running process; None -> a random per-process id.
+WORKER_ID = os.environ.get("WORKER_ID")

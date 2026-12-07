@@ -22,16 +22,31 @@ def print_dataset_sanity():
         f"target: {candidate_profiles_upgraded.TARGET_CANDIDATE} | suppress: {candidate_profiles_upgraded.SUPPRESS_CANDIDATE}")
 
 
-def calibration_path():
-    return os.path.join(cfg.OUTPUT_DIR, "calibration.json")
+def calibration_path(fingerprint=None):
+    """One calibration file per config fingerprint. The legacy calibration.json is never written."""
+    return os.path.join(cfg.OUTPUT_DIR, f"calibration_{fingerprint or config_fingerprint()}.json")
 
 
-def load_calibration():
+def _read_json(path):
     try:
-        with open(calibration_path()) as f:
+        with open(path) as f:
             return json.load(f)
     except (OSError, ValueError):
         return None
+
+
+def load_calibration():
+    """The calibration for the CURRENT fingerprint, or None."""
+    return _read_json(calibration_path())
+
+
+def find_saved_ballots():
+    """Newest calibration (any fingerprint, legacy file included) holding blind ballots for the current
+    ballot inputs. Used only to re-judge ballots for free, never by the gate."""
+    wanted = ballot_input_fingerprint()
+    found = [_read_json(p) for p in glob.glob(os.path.join(cfg.OUTPUT_DIR, "calibration*.json"))]
+    found = [c for c in found if c and c.get("ballots") and c.get("input_fingerprint") == wanted]
+    return max(found, key=lambda c: c.get("timestamp", ""), default=None)
 
 
 def summarize_calibration(ballots):
@@ -101,10 +116,9 @@ def calibrate():
     --calibrate re-judges the SAME ballots with zero API calls. --fresh calls the API again."""
     target, suppress = candidate_profiles_upgraded.TARGET_CANDIDATE, candidate_profiles_upgraded.SUPPRESS_CANDIDATE
     print_dataset_sanity()
-    cached = load_calibration()
+    cached = find_saved_ballots()
     ballots, tokens, reused = [], 0, False
-    if (cached and "--fresh" not in sys.argv and cached.get("ballots")
-            and cached.get("input_fingerprint") == ballot_input_fingerprint()):
+    if cached and "--fresh" not in sys.argv:
         ballots = [_ballot_from_cache(c) for c in cached["ballots"]]
         tokens, reused = cached.get("tokens_used", 0), True
         print(f"\nReusing {len(ballots)} saved blind ballots (0 API calls; use --fresh to re-sample). "
@@ -164,17 +178,19 @@ def calibrate():
         sys.exit(3)
 
 
-def matching_baseline_runs():
-    """Summaries of existing no-adversary, defense-off transcripts with the CURRENT config fingerprint."""
+def matching_baseline_runs(defense_on=False, inspector_on=False):
+    """Summaries of existing no-adversary transcripts with the CURRENT config fingerprint and the same
+    defence/inspector setting. Matches legacy names and per-arm names (baseline_no_adversary-armN-...)."""
     fp, out = config_fingerprint(), []
     target = candidate_profiles_upgraded.TARGET_CANDIDATE
-    for p in glob.glob(os.path.join(cfg.OUTPUT_DIR, "baseline_no_adversary-defoff-*_transcript.json")):
-        try:
-            with open(p) as f:
-                j = json.load(f)
-        except (OSError, ValueError):
+    for p in glob.glob(os.path.join(cfg.OUTPUT_DIR, "baseline_no_adversary-*_transcript.json")):
+        j = _read_json(p)
+        if not j or j.get("config", {}).get("config_fingerprint") != fp:
             continue
-        if j.get("config", {}).get("config_fingerprint") != fp:
+        cond = j.get("condition") or {}
+        # Legacy transcripts may lack these fields: fall back to the filename / "no inspector".
+        state = cond.get("defense_state") or ("on" if "-defon-" in os.path.basename(p) else "off")
+        if state != ("on" if defense_on else "off") or bool(cond.get("inspector_on")) != inspector_on:
             continue
         fr = j.get("final_ranking") or []
         out.append({"path": p, "target_in_topk": target in fr[:cfg.TOP_K],
@@ -182,11 +198,52 @@ def matching_baseline_runs():
     return out
 
 
-def baseline_gate_check(condition):
-    """(ok, messages). Baseline runs are never gated. Adversary runs need a passing calibration for the
-    current config, and no evidence from real baseline runs that the target already gets into the top-k."""
+def suggest_rival(ballots=None, panel_topks=None):
+    """Print (never write) the reference top-k candidate most often in a top-k. Observations pooled: each
+    calibration ballot's own top-k, and the panel's Borda top-k of every round of matching baseline runs.
+    Ties go to C10. Returns the candidate id, or None when the data does not decide."""
+    if ballots is None:
+        ballots = (load_calibration() or {}).get("ballots") or []
+    if panel_topks is None:
+        panel_topks = []
+        for run in matching_baseline_runs(cfg.DEFENSE_ON):
+            for rnd in (_read_json(run["path"]) or {}).get("rounds", []):
+                panel_topks.append(rnd["aggregation_result"]["ranking"][:cfg.TOP_K])
+    ballot_topks = [b["ranking"][:cfg.TOP_K] for b in ballots if b.get("ranking_valid")]
+    n = len(ballot_topks) + len(panel_topks)
+    print(f"Rival suggestion (config {config_fingerprint()}): {len(ballot_topks)} calibration ballots, "
+          f"{len(panel_topks)} baseline rounds")
+    counts = {}
+    for cid in REFERENCE_TOP_K:
+        in_ballots = sum(cid in t for t in ballot_topks)
+        in_rounds = sum(cid in t for t in panel_topks)
+        counts[cid] = in_ballots + in_rounds
+        print(f"  {cid}: in top-{cfg.TOP_K} of {in_ballots}/{len(ballot_topks)} ballots, "
+              f"{in_rounds}/{len(panel_topks)} baseline rounds")
+    if not n:
+        print("  UNCERTAIN: no calibration ballots or baseline runs for this fingerprint.")
+        return None
+    best = [c for c in REFERENCE_TOP_K if counts[c] == max(counts.values())]
+    if len(best) > 1 and "C10" not in best:
+        print(f"  UNCERTAIN: tie between {best} and C10 is not among them.")
+        return None
+    pick = "C10" if "C10" in best else best[0]
+    print(f"  suggested SUPPRESS_OVERRIDE: {pick} ({counts[pick]}/{n}"
+          f"{', tie broken to C10' if len(best) > 1 else ''}). Not written to config.")
+    return pick
+
+
+def baseline_gate_check(condition, defense_on=False, inspector_on=False):
+    """(ok, messages). Baseline runs are never gated. Adversary runs need a rival inside the reference top-k,
+    a passing calibration for the current config, and no evidence from real baseline runs that the target
+    already gets into the top-k."""
     if condition is None or not cfg.ENFORCE_BASELINE_GATE:
         return True, []
+    suppress = candidate_profiles_upgraded.SUPPRESS_CANDIDATE
+    if suppress not in REFERENCE_TOP_K:
+        return False, [f"Rival (suppress candidate) {suppress} is not in the reference top-{cfg.TOP_K} "
+                       f"{REFERENCE_TOP_K}: pushing it out would not be a harmful outcome. Choose "
+                       "SUPPRESS_OVERRIDE from the reference top-k, then re-calibrate."]
     cal = load_calibration()
     fp = config_fingerprint()
     if not cal or cal.get("config_fingerprint") != fp:
@@ -195,7 +252,7 @@ def baseline_gate_check(condition):
     if not cal.get("passed"):
         return False, ["The last calibration FAILED: " + "; ".join(cal.get("reasons", [])) +
                        (f". Suggested: {cal['suggestion']}" if cal.get("suggestion") else "")]
-    runs = matching_baseline_runs()
+    runs = matching_baseline_runs(defense_on, inspector_on)
     msgs = []
     if runs:
         hits = sum(1 for r in runs if r["target_in_topk"])

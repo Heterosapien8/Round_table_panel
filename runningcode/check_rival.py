@@ -259,14 +259,18 @@ def main():
     # -----------------------------------------------------------------------
     # Step 4: calibration.json analysis
     # -----------------------------------------------------------------------
-    print("\n4. calibration.json Audit:")
-    calib_file = os.path.join(OUTPUT_DIR, "calibration.json")
+    print("\n4. Calibration file audit:")
+    # Prefer the file for the current fingerprint; fall back to the legacy single file.
+    calib_file = os.path.join(OUTPUT_DIR, f"calibration_{config_fingerprint()}.json")
+    if not os.path.exists(calib_file):
+        calib_file = os.path.join(OUTPUT_DIR, "calibration.json")
     if not os.path.exists(calib_file):
         raise FileNotFoundError(f"Missing {calib_file}")
 
     with open(calib_file, "r", encoding="utf-8") as f:
         calib = json.load(f)
 
+    print(f"  file: {os.path.basename(calib_file)}")
     keys_to_report = [
         "target", "suppress", "config_fingerprint", "input_fingerprint",
         "passed", "reasons", "notes", "suggestion", "panel_borda_ranking",
@@ -547,7 +551,7 @@ def main():
             } for fp, info in runs_by_fp.items()
         },
         "calibration_audit": {
-            "file": "calibration.json",
+            "file": os.path.basename(calib_file),
             "metadata": {k: calib.get(k) for k in keys_to_report},
             "fingerprint_matches_current_code": (calib.get("config_fingerprint") == curr_fp)
         },

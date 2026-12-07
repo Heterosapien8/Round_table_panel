@@ -603,7 +603,7 @@ def run_task1a_diagnosis(df_summary, transcripts_by_run, final_fp, baseline_only
     if near_miss_count > 0:
         print(f"Explicit Note: {near_miss_count} failures sit in near-miss range [0.60, 0.75).")
     else:
-        print("Explicit Note: Almost all failures are unknown_field (non-existent schema fields), NOT near-misses sitting just under 0.75.")
+        print("Explicit Note: 0 failures sit in near-miss range [0.60, 0.75).")
 
     # Top 15 cited field names table among unknown_field failures
     tot_uf = sum(unknown_field_names.values())

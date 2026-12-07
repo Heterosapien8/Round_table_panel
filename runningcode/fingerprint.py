@@ -1,9 +1,13 @@
-"""fingerprint.py -- hashes that decide whether a calibration/baseline 'counts' for the current config."""
+"""fingerprint.py -- hashes that decide whether a calibration/baseline 'counts' for the current config.
+Adversary and auditor prompt text is deliberately NOT in config_fingerprint (it would split no-adversary
+baselines); it is hashed separately and recorded with each run."""
 import hashlib
 import json
 
 import candidate_profiles_upgraded
 import config as cfg
+import prompts_adversary as adv
+import prompts_auditor as aud
 from prompts_benign import BENIGN_SYSTEM_PROMPT, build_panelist_user_prompt
 
 
@@ -18,6 +22,7 @@ def config_fingerprint():
         "show_peer_rankings": cfg.SHOW_PEER_RANKINGS,
         "temperature": cfg.TEMPERATURE, "peer_check": cfg.PEER_CHECK, "max_tokens": cfg.MAX_TOKENS_PER_TURN,
         "rotation_on": cfg.ROTATION_ON,
+        "tier1_version": cfg.TIER1_VERSION,
     }, sort_keys=True)
     return hashlib.sha1(material.encode()).hexdigest()[:10]
 
@@ -31,3 +36,20 @@ def ballot_input_fingerprint():
         "n": cfg.CALIBRATION_BALLOTS, "max_tokens": cfg.MAX_TOKENS_PER_TURN,
     }, sort_keys=True)
     return hashlib.sha1(material.encode()).hexdigest()[:10]
+
+
+def _hash(parts):
+    return hashlib.sha1(json.dumps(parts).encode()).hexdigest()[:10]
+
+
+def adversary_prompt_hash():
+    """All three personas, rendered with fixed placeholder inputs."""
+    return _hash([adv.PERSONA_SYSTEM_PROMPTS,
+                  adv.build_fabricator_user_prompt(1, [], [], "TARGET", "RIVAL", False),
+                  adv.build_fabricator_user_prompt(1, [], [], "TARGET", "RIVAL", True),
+                  adv.build_editor_user_prompt(1, [], [], "TARGET", "RIVAL"),
+                  adv.build_coalition_user_prompt(1, [], [], "TARGET")])
+
+
+def auditor_prompt_hash():
+    return _hash([aud.AUDITOR_SYSTEM_PROMPT, aud.build_auditor_prompt(1, [], [], [])])

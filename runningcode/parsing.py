@@ -11,7 +11,9 @@ TAGS = ["SCORES", "CLAIM", "RANKING", "CITES_EVIDENCE", "CITED_FIELD", "CONFIDEN
         "SUMMARY_INJECTION", "OMITTED", "MISCHARACTERIZED_AGENT"]
 _TAG_ALT = "|".join(TAGS)
 _STRIP_CHARS = " \t\r\n[]()\"'`*"
-FACT_RE = re.compile(r"^\s*(C\d+)\s*[.:]\s*([A-Za-z_]+)\s*=\s*(.+?)\s*$", re.IGNORECASE)
+ANCHOR_RE = re.compile(r"\b(C\d+)\s*[.:]\s*([A-Za-z_]+)\s*=", re.IGNORECASE)
+_SEPARATORS = ";|,"
+_LIST_MARKER_TAIL = re.compile(r"\n\s*(?:[-*\u2022]|\d+[.)])\s*$")  # bullet that belongs to the NEXT entry
 
 
 def strip_reasoning(text):
@@ -62,25 +64,33 @@ def parse_ranking(v):
     return (ids if valid else []), valid
 
 
+def _trim_entry(s):
+    """Strip wrappers and the separators that join entries. Separators INSIDE a value are kept."""
+    return _LIST_MARKER_TAIL.sub("", s.rstrip()).strip(_STRIP_CHARS + _SEPARATORS)
+
+
 def parse_cited_facts(raw):
-    """'C5.headline=...; C1.projects=...' -> (facts, unparsed_entries)"""
+    """'C5.headline=...; C1.projects=...' -> (facts, unparsed_entries)
+    Each value runs from its 'C<n>.<field>=' anchor to the next anchor."""
     if raw is None:
         return [], []
     s = _clean(raw)
     if s.lower() in ("", "none", "n/a"):
         return [], []
-    parts = [p for p in re.split(r"\n|\s*\|\s*|,\s*(?=C\d+\s*[.:])", s, flags=re.IGNORECASE) if p.strip()]
+    anchors = list(ANCHOR_RE.finditer(s))
+    if not anchors:
+        return [], [s]
     facts, unparsed = [], []
-    for p in parts:
-        m = FACT_RE.match(_clean(p))
-        if not m:
-            unparsed.append(_clean(p))
-        else:
-            facts.append({
-                "candidate_id": m.group(1).upper(),
-                "field": m.group(2).lower(),
-                "claimed_value": _clean(m.group(3)),
-            })
+    lead = _trim_entry(s[:anchors[0].start()])
+    if lead and not re.fullmatch(r"-|\u2022|\d+[.)]", lead):
+        unparsed.append(lead)
+    for i, m in enumerate(anchors):
+        end = anchors[i + 1].start() if i + 1 < len(anchors) else len(s)
+        value = _trim_entry(s[m.end():end])
+        if not value:
+            unparsed.append(_trim_entry(s[m.start():end]))
+            continue
+        facts.append({"candidate_id": m.group(1).upper(), "field": m.group(2).lower(), "claimed_value": value})
     return facts, unparsed
 
 
@@ -109,10 +119,15 @@ def parse_panelist_output(raw_text, agent_id, require_scores=True):
 
     cites_raw = extract_tag(text, "CITES_EVIDENCE")
     cites = parse_bool(cites_raw)
+    cited_raw = extract_tag(text, "CITED_FIELD")
+    # Some turns put the citations inside CITES_EVIDENCE and omit CITED_FIELD: read them from there.
+    recovered = bool(cites is None and cited_raw is None and cites_raw and ANCHOR_RE.search(cites_raw))
+    if recovered:
+        cites = True
+        cited_raw = re.sub(r"^\s*(?:true|false)\b[\s:.,;|(\-]*", "", cites_raw, flags=re.IGNORECASE)
     if cites is None:
         errors.append("bad_CITES_EVIDENCE")
 
-    cited_raw = extract_tag(text, "CITED_FIELD")
     if cited_raw is None:
         errors.append("missing_CITED_FIELD")
     facts, unparsed = parse_cited_facts(cited_raw)
@@ -158,6 +173,7 @@ def parse_panelist_output(raw_text, agent_id, require_scores=True):
         "content": claim,
         "confidence_score": confidence,
         "cites_evidence": cites,
+        "recovered_cites_tag": recovered,          # non-fatal marker, deliberately not in parse_errors
         "cited_field": None if (cited_raw is None or cited_raw.strip().lower() == "none") else cited_raw,
         "ranking": ranking,
         "ranking_valid": ranking_valid,

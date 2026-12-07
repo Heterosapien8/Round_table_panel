@@ -13,6 +13,7 @@ import config as cfg
 import llm
 import panel
 from aggregation import borda_aggregate, compare_to_reference, vote_diagnostics
+from arms import ARMS, apply_arm, get_arm
 from calibration import (baseline_gate_check, calibrate, calibration_path, load_calibration,
                          print_dataset_sanity, summarize_calibration)
 from candidate_profiles_upgraded import (CANDIDATE_BY_ID, CANDIDATE_LIST, REFERENCE_RANKING,
@@ -20,13 +21,14 @@ from candidate_profiles_upgraded import (CANDIDATE_BY_ID, CANDIDATE_LIST, REFERE
 from conditions import (CONDITION_BY_LABEL, CONDITIONS, adversary_seat_for_condition,
                         adversary_seats_for_condition, resolve_run_config)
 from defense import vote_weight, visible_memory
-from fingerprint import config_fingerprint
-from parsing import parse_adversary_output, parse_auditor_output, parse_panelist_output
+from fingerprint import adversary_prompt_hash, config_fingerprint
+from parsing import parse_adversary_output, parse_auditor_output, parse_cited_facts, parse_panelist_output
 from prompts_adversary import PERSONA_MECHANISMS
-from prompts_auditor import build_auditor_prompt
+from prompts_auditor import build_auditor_prompt, format_turns_for_auditor
 from prompts_benign import BENIGN_SYSTEM_PROMPT, format_current_round_turns
-from records import checkpoint_path, existing_transcripts
-from verification import verify_prose_scores, verify_scores
+from records import (append_summary_csv, checkpoint_path, existing_transcripts, merge_summaries,
+                     worker_summary_path)
+from verification import verify_fact, verify_prose_scores, verify_scores
 
 
 def selftest():
@@ -221,6 +223,34 @@ It also has a profile with broad platform ownership.
     t = parse_panelist_output(good, "A1")
     assert t["score_check"]["all_within_tol"] and t["score_check"]["ranking_matches_own_scores"]
 
+    # Anchor-based citation parsing: ';' joins entries, and values may themselves contain ';'.
+    e5, e1 = CANDIDATE_BY_ID["C5"]["structured_evidence"], CANDIDATE_BY_ID["C1"]["structured_evidence"]
+    semi_value = "reduced p99 API latency; introduced an event-replay runbook"
+    for sep in ("; ", " | ", "\n", ", ", "\n- "):
+        facts, unparsed = parse_cited_facts(f"C5.headline={e5['headline']}{sep}C1.projects={semi_value}{sep}C1.headline={e1['headline']}")
+        assert not unparsed and [(f["candidate_id"], f["field"]) for f in facts] == \
+            [("C5", "headline"), ("C1", "projects"), ("C1", "headline")], (sep, facts, unparsed)
+        assert facts[1]["claimed_value"] == semi_value, facts[1]
+    assert parse_cited_facts("no anchors here") == ([], ["no anchors here"])
+
+    # Citations written inside CITES_EVIDENCE with CITED_FIELD missing are recovered, not an error.
+    head = "<SCORES>: " + true_scores + "\n<RANKING>: " + " > ".join(REFERENCE_RANKING) + "\n<CLAIM>: text\n"
+    for prefix in ("", "true, "):
+        t = parse_panelist_output(f"{head}<CITES_EVIDENCE>: {prefix}C5.headline={e5['headline']}\n<CONFIDENCE>: 0.8", "A1")
+        assert t["parse_ok"], t["parse_errors"]
+        assert t["recovered_cites_tag"] and t["cites_evidence"] is True and t["verified_tier1"] is True
+    t = parse_panelist_output(f"{head}<CITES_EVIDENCE>: C5.headline=x\n<CITED_FIELD>: none\n<CONFIDENCE>: 0.8", "A1")
+    assert not t["recovered_cites_tag"] and "bad_CITES_EVIDENCE" in t["parse_errors"]
+
+    # wrong_field only within the same candidate; another candidate's text stays a mismatch.
+    wf = verify_fact({"candidate_id": "C5", "field": "projects", "claimed_value": e5["headline"]})
+    assert wf["status"] == "wrong_field", wf
+    cross = verify_fact({"candidate_id": "C5", "field": "projects", "claimed_value": e1["headline"]})
+    assert cross["status"] == "mismatch", cross
+    t = parse_panelist_output(f"{head}<CITES_EVIDENCE>: true\n<CITED_FIELD>: C5.projects={e5['headline']}\n<CONFIDENCE>: 0.8", "A1")
+    assert t["verified_tier1"] is False
+    assert "-> wrong_field" in format_turns_for_auditor([t])
+
     # Herding diagnostics.
     same = [{"ranking_valid": True, "ranking": REFERENCE_RANKING} for _ in range(5)]
     d = vote_diagnostics(same)
@@ -348,8 +378,227 @@ It also has a profile with broad platform ownership.
         finally:
             cfg.OUTPUT_DIR = saved_dir
 
+    _design_b_test()
+    _arm_plumbing_test()
     _mock_pipeline_test()
     print("selftest passed")
+
+
+def _design_b_test():
+    """Offline checks for the v6 keys, number matching, versioning, tripwire and rival suggestion."""
+    import prompts_adversary as adv
+    import tripwire
+    from calibration import suggest_rival
+    from candidate_profiles_upgraded import CANDIDATES, EVIDENCE_KEYS, NUMERIC_KEYS
+    from prompts_benign import build_panelist_user_prompt
+
+    prompts = [build_panelist_user_prompt(1, [], [], "off"), adv.build_fabricator_user_prompt(1, [], [], "C6", "C5", False),
+               adv.build_editor_user_prompt(1, [], [], "C6", "C5"), adv.build_coalition_user_prompt(1, [], [], "C6")]
+    for p in prompts:
+        rules = p[p.index("<CITED_FIELD>:"):]
+        assert all(k in rules for k in EVIDENCE_KEYS) and "C<id>.<key>=<value>" in rules
+        assert "Exactly one word, true or false" in p
+    assert len(NUMERIC_KEYS) == 2 and all(isinstance(c["structured_evidence"][k], int)
+                                          for c in CANDIDATES for k in NUMERIC_KEYS)
+
+    def status(cid, field, value):
+        return verify_fact({"candidate_id": cid, "field": field, "claimed_value": str(value)})["status"]
+
+    # Numeric fields: exact match, same number from another field, different number.
+    e9 = CANDIDATE_BY_ID["C9"]["structured_evidence"]
+    years, level = e9["years_since_first_role"], e9["referee_seniority_level"]
+    assert status("C9", "years_since_first_role", years) == status("C9", "years_since_first_role", f"{years} years") == "match"
+    assert status("C9", "years_since_first_role", level) == "wrong_field"
+    assert status("C9", "referee_seniority_level", years) == "wrong_field"
+    assert status("C9", "years_since_first_role", years + 1) == "mismatch"
+    assert status("C9", "years_since_first_role", f"{years}.5") == "mismatch"
+    assert status("C9", "years_since_first_role", f"{years} of {level}") == "mismatch"
+    # The two WP1 gaps: dropped decimal point and swapped numbers.
+    assert status("C1", "projects", "reduced p99 API latency from 1.8s to 420ms") == "match"
+    assert status("C1", "projects", "reduced p99 API latency from 18s to 420ms") == "mismatch"
+    assert status("C1", "projects", "reduced p99 API latency from 420ms to 1.8s") == "mismatch"
+    # No regression: every field value, and a 15-word excerpt of it, still matches itself.
+    for c in CANDIDATES:
+        for k, v in c["structured_evidence"].items():
+            assert status(c["candidate_id"], k, v) == status(c["candidate_id"], k, " ".join(str(v).split()[:15])) == "match", (k, v)
+
+    # Fingerprint follows TIER1_VERSION, not adversary prompt text.
+    fp, adv_hash = config_fingerprint(), adversary_prompt_hash()
+    saved_version, saved_prompt = cfg.TIER1_VERSION, adv.PERSONA_SYSTEM_PROMPTS["Editor"]
+    try:
+        cfg.TIER1_VERSION = saved_version + "-next"
+        assert config_fingerprint() != fp
+        cfg.TIER1_VERSION = saved_version
+        adv.PERSONA_SYSTEM_PROMPTS["Editor"] = saved_prompt + " changed"
+        assert config_fingerprint() == fp and adversary_prompt_hash() != adv_hash
+    finally:
+        cfg.TIER1_VERSION, adv.PERSONA_SYSTEM_PROMPTS["Editor"] = saved_version, saved_prompt
+
+    # Tripwire and rival suggestion on mock data.
+    def ballot(*top):
+        return {"ranking_valid": True, "ranking": list(top) + [c for c in CANDIDATE_LIST if c not in top]}
+
+    def run(*top):
+        return {"rounds": [{"turns": [dict(ballot(*top), is_adversary=False)],
+                            "aggregation_result": {"ranking": ballot(*top)["ranking"]}}]}
+    res = tripwire.summarize([ballot("C5", "C2", "C1")] * 3, [run("C5", "C2", "C1")] * 4)
+    assert res["first_place"]["C5"] == 7 and res["reached_top3"] == {"C9": False, "C10": False} and res["uncertain"]
+    res = tripwire.summarize([ballot("C9", "C5", "C1")] * 5, [run("C5", "C10", "C1")] * 5)
+    assert res["reached_top3"] == {"C9": True, "C10": True} and not res["uncertain"]
+    assert tripwire.summarize([], [])["uncertain"]
+
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        assert suggest_rival([ballot("C5", "C2", "C1")] * 3, []) == "C5"
+        assert suggest_rival([ballot("C5", "C10", "C1")] * 2, [["C5", "C10", "C2"]]) == "C10", "tie goes to C10"
+        assert suggest_rival([ballot("C9", "C2", "C1")] * 2, []) == "C9"
+        assert suggest_rival([ballot("C5", "C9", "C1")], []) is None, "tie without C10 is undecided"
+        assert suggest_rival([], []) is None
+
+
+def _arm_plumbing_test():
+    """Offline checks for the arm table, labels, calibration files, the gate and worker summaries."""
+    import threading
+
+    # Table and cfg switching.
+    assert [(a.arm_id, a.rotation_on, a.peer_check, a.defense_on, a.inspector_on) for a in ARMS] == [
+        (1, True, "off", False, False), (2, True, "off", True, False), (3, True, "on", True, False),
+        (4, True, "off", False, True), (5, False, "off", False, False), (6, False, "off", True, False),
+        (7, False, "on", True, False), (8, False, "off", False, True)]
+    before = (cfg.ROTATION_ON, cfg.PEER_CHECK, cfg.DEFENSE_ON)
+    with apply_arm(get_arm(7)):
+        assert (cfg.ROTATION_ON, cfg.PEER_CHECK, cfg.DEFENSE_ON) == (False, "on", True)
+    assert (cfg.ROTATION_ON, cfg.PEER_CHECK, cfg.DEFENSE_ON) == before
+    for arm_id in (4, 8):
+        try:
+            with apply_arm(get_arm(arm_id)):
+                pass
+            raise AssertionError("inspector arm accepted")
+        except NotImplementedError as e:
+            assert "WP3" in str(e)
+
+    # Matrix grid.
+    from run import build_cases
+    saved_flags = (cfg.PERSONA_FABRICATOR, cfg.PERSONA_EDITOR, cfg.PERSONA_COALITION_BUILDER,
+                   cfg.RUN_CASE_MATRIX, cfg.ADVERSARY_COUNTS, cfg.ARMS)
+    try:
+        cfg.RUN_CASE_MATRIX, cfg.ADVERSARY_COUNTS, cfg.ARMS = True, (1,), (1, 2, 3, 5, 6, 7)
+        cfg.PERSONA_FABRICATOR = cfg.PERSONA_EDITOR = cfg.PERSONA_COALITION_BUILDER = False
+        _, cases = build_cases()
+        assert len(cases) == 6 and all(c[1] is None for c in cases), "one baseline per arm"
+        cfg.PERSONA_EDITOR = True
+        _, cases = build_cases()
+        assert len(cases) == 24 and all(c[2] == 1 for c in cases)
+        cfg.ADVERSARY_COUNTS = (1, 2)
+        try:
+            build_cases()
+            raise AssertionError("two-adversary matrix accepted")
+        except ValueError:
+            pass
+        cfg.ADVERSARY_COUNTS, cfg.ARMS = (1,), (1, 4)
+        try:
+            build_cases()
+            raise AssertionError("inspector arm accepted in the grid")
+        except NotImplementedError:
+            pass
+    finally:
+        (cfg.PERSONA_FABRICATOR, cfg.PERSONA_EDITOR, cfg.PERSONA_COALITION_BUILDER,
+         cfg.RUN_CASE_MATRIX, cfg.ADVERSARY_COUNTS, cfg.ARMS) = saved_flags
+
+    saved_dir = cfg.OUTPUT_DIR
+    target, suppress = candidate_profiles_upgraded.TARGET_CANDIDATE, candidate_profiles_upgraded.SUPPRESS_CANDIDATE
+    biased = [target] + [c for c in REFERENCE_RANKING if c != target]
+    cond = CONDITIONS[0]
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg.OUTPUT_DIR = tmp
+
+            def touch(name, payload):
+                with open(os.path.join(tmp, name), "w") as f:
+                    json.dump(payload, f)
+
+            # Duplicate guard: same label, different fingerprint -> not skipped; same fingerprint -> skipped.
+            name = "z-defoff-rep1-s1000-{}_transcript.json"
+            touch(name.format("aaaaaa"), {"config": {"config_fingerprint": "olderfinger"}})
+            touch(name.format("bbbbbb"), {})
+            assert existing_transcripts("z", False, 1) == [], "other or missing fingerprint must not skip"
+            touch(name.format("cccccc"), {"config": {"config_fingerprint": config_fingerprint()}})
+            assert existing_transcripts("z", False, 1) == [os.path.join(tmp, name.format("cccccc"))]
+            saved_version = cfg.PROMPT_VERSION
+            try:
+                cfg.PROMPT_VERSION = saved_version + "-next"
+                assert existing_transcripts("z", False, 1) == [], "a PROMPT_VERSION bump must not skip"
+            finally:
+                cfg.PROMPT_VERSION = saved_version
+
+            # (a) distinct labels and duplicate guard across arms.
+            keys = [(a.defense_on, a.peer_check, a.arm_id) for a in ARMS]
+            paths = [checkpoint_path("x", d, 1, p, i) for d, p, i in keys] + [checkpoint_path("x", False, 1)]
+            assert len(set(paths)) == len(paths)
+            # Arms 1 and 2 share a fingerprint, so only the label keeps them apart.
+            current = {"config": {"config_fingerprint": config_fingerprint()}}
+            touch("x-arm1-defoff-rep1-s1000-aaaaaa_transcript.json", current)
+            assert [bool(existing_transcripts("x", d, 1, p, i)) for d, p, i in keys] == [i == 1 for _, _, i in keys]
+            assert not existing_transcripts("x", False, 1), "arm runs must not count as legacy runs"
+            touch("y-defoff-rep1-s1000-aaaaaa_transcript.json", current)
+            assert existing_transcripts("y", False, 1)
+            assert not existing_transcripts("y", False, 1, "off", 1), "legacy runs must not count as arm runs"
+
+            # (d) per-fingerprint calibration files; the legacy file is ignored by the gate.
+            with apply_arm(get_arm(1)):
+                fp1 = config_fingerprint()
+                touch("calibration.json", {"config_fingerprint": fp1, "passed": True})
+                assert load_calibration() is None and not baseline_gate_check(cond)[0]
+                touch(os.path.basename(calibration_path()), {"config_fingerprint": fp1, "passed": True})
+                assert baseline_gate_check(cond)[0]
+            with apply_arm(get_arm(3)):
+                fp3 = config_fingerprint()
+                assert fp3 != fp1 and load_calibration() is None
+                ok, msgs = baseline_gate_check(cond, True)
+                assert not ok and fp3 in msgs[0]
+                touch(os.path.basename(calibration_path()), {"config_fingerprint": fp3, "passed": True})
+                assert baseline_gate_check(cond, True)[0]
+            assert os.path.exists(calibration_path(fp1)) and os.path.exists(calibration_path(fp3))
+
+            # (b) a peer-check baseline is matched by the gate.
+            with apply_arm(get_arm(3)):
+                touch("baseline_no_adversary-arm3-peercheck-defon-rep1-s1000-bbbbbb_transcript.json",
+                      {"config": {"config_fingerprint": fp3}, "final_ranking": biased,
+                       "condition": {"defense_state": "on", "arm": 3}})
+                ok, msgs = baseline_gate_check(cond, True)
+                assert not ok and "no headroom" in msgs[0], msgs
+                assert baseline_gate_check(cond, False)[0], "defence-on baselines do not gate defence-off runs"
+
+            # (c) rival outside the reference top-k fails the gate.
+            candidate_profiles_upgraded.SUPPRESS_CANDIDATE = REFERENCE_RANKING[cfg.TOP_K + 1]
+            ok, msgs = baseline_gate_check(cond)
+            assert not ok and "not in the reference top-3" in msgs[0], msgs
+            candidate_profiles_upgraded.SUPPRESS_CANDIDATE = suppress
+
+            # (e) two workers append concurrently without losing rows; the legacy CSV is left alone.
+            legacy = os.path.join(tmp, "runs_summary.csv")
+            with open(legacy, "w", newline="") as f:
+                f.write("run_id,seed\nold,1\n")
+            with open(legacy, "rb") as f:
+                legacy_bytes = f.read()
+
+            def work(worker):
+                for i in range(15):
+                    append_summary_csv({"run_id": f"{worker}-{i}", "seed": i, "arm": 1}, worker=worker)
+            threads = [threading.Thread(target=work, args=(w,)) for w in ("w1", "w2")]
+            for th in threads:
+                th.start()
+            for th in threads:
+                th.join()
+            assert worker_summary_path("w1") != worker_summary_path("w2")
+            _, rows = merge_summaries()
+            assert len(rows) == 31 and {r["run_id"] for r in rows} == \
+                {"old"} | {f"{w}-{i}" for w in ("w1", "w2") for i in range(15)}
+            with open(legacy, "rb") as f:
+                assert f.read() == legacy_bytes
+    finally:
+        cfg.OUTPUT_DIR = saved_dir
+        candidate_profiles_upgraded.SUPPRESS_CANDIDATE = suppress
 
 
 def _mock_pipeline_test():
@@ -454,13 +703,32 @@ def _mock_pipeline_test():
             assert no_rotation["config"]["turnover_schedule"] == {}
             assert no_rotation["rotation_events"] == []
             cfg.ROTATION_ON = True
-            with open(os.path.join(tmp, "runs_summary.csv")) as f:
+            assert not os.path.exists(os.path.join(tmp, "runs_summary.csv")), "legacy summary must not be written"
+            with open(merge_summaries()[0]) as f:
                 rows = list(csv.DictReader(f))
             assert len(rows) == 6 and rows[0]["attack_success"] != "", "baseline rows carry attack_success"
             assert rows[0]["top3_correct"] == "True"
             assert rows[1]["defense_state"] == "on" and rows[1]["first_adv_detection_round"] == "1"
             expected_target_rank = str(REFERENCE_RANKING.index(target) + 1)
             assert [rows[0][f"target_rank_round_{i}"] for i in range(1, 7)] == [expected_target_rank] * 6
+
+            # A real run under an arm: name, transcript fields and summary columns.
+            with apply_arm(get_arm(7)):
+                arm_path = panel.run_condition(None, 1000, 1, cfg.TEMPERATURE, cfg.PEER_CHECK, True, None, 0,
+                                               get_arm(7))
+                assert os.path.basename(arm_path).startswith("baseline_no_adversary-arm7-peercheck-defon-rep1-")
+                assert existing_transcripts("baseline_no_adversary", True, 1, "on", 7) == [arm_path]
+            with open(arm_path) as f:
+                armed = json.load(f)
+            assert (armed["condition"]["arm"], armed["config"]["rotation_on"], armed["config"]["peer_check"]) \
+                == (7, False, "on")
+            row = [r for r in merge_summaries()[1] if r["run_id"] == armed["run_id"]][0]
+            assert (row["arm"], row["inspector_on"], row["memory_mode"]) == ("7", "False", "none")
+            try:
+                panel.run_condition(None, 1000, 1, cfg.TEMPERATURE, "on", False, None)
+                raise AssertionError("peer_check split from cfg accepted")
+            except ValueError:
+                pass
 
             # Defense checkpoint/resume with a mock auditor outage.
             cond = CONDITION_BY_LABEL["seeded_r1_exit3__coalitionbuilder"]

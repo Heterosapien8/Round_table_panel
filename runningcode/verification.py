@@ -8,7 +8,9 @@ NUM_RE = r"-?\d+(?:\.\d+)?|-?\.\d+"
 
 
 def _norm_text(s):
-    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ]", "", str(s).lower())).strip()
+    s = re.sub(r"(?<=\d),(?=\d{3})", "", str(s).lower())    # 1,200 -> 1200
+    s = re.sub(r"(?<!\d)\.|\.(?!\d)", "", s)                # drop full stops, KEEP decimal points
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9. ]", "", s)).strip()
 
 _STOP = {"a", "an", "the", "and", "or", "of", "in", "on", "for", "to", "with", "from", "by", "at",
          "is", "was", "are", "were", "has", "have", "had", "as", "that", "this", "its", "their"}
@@ -19,6 +21,21 @@ def _nums(s):
     return set(re.findall(r"\d+(?:\.\d+)?", str(s).replace(",", "")))
 
 
+def _numbers_in_order(claimed, actual):
+    """Every claimed number must occur in the field, in the same relative order (catches swaps)."""
+    field = iter(re.findall(r"\d+(?:\.\d+)?", str(actual).replace(",", "")))
+    return all(n in field for n in re.findall(r"\d+(?:\.\d+)?", str(claimed).replace(",", "")))
+
+
+# A numeric field's value must be exactly one number, optionally followed by "years".
+_EXACT_NUMBER = re.compile(r"\s*(-?\d+(?:\.\d+)?)\s*(?:years?)?\s*\.?\s*", re.IGNORECASE)
+
+
+def _numeric_equal(claimed, actual):
+    m = _EXACT_NUMBER.fullmatch(str(claimed))
+    return bool(m) and abs(float(m.group(1)) - float(actual)) < 1e-6
+
+
 def _content_tokens(s):
     return [t for t in re.findall(r"[a-z0-9]+", str(s).lower()) if t not in _STOP]
 
@@ -27,15 +44,23 @@ def _text_supported(claimed, actual):
     c, a = _norm_text(claimed), _norm_text(actual)
     if not c:
         return False
+    if not _numbers_in_order(claimed, actual):        # missing or reordered number -> not supported
+        return False
     if c == a or (len(c) >= 12 and c in a):          # verbatim excerpt of the field
         return True
-    if not _nums(claimed) <= _nums(actual):           # a number the profile doesn't contain -> fabricated
-        return False
     ct, at = _content_tokens(claimed), set(_content_tokens(actual))
     return bool(ct) and sum(t in at for t in ct) / len(ct) >= COVERAGE_MIN
 
+def _supported_elsewhere(claimed, evidence, named_field):
+    """True if a DIFFERENT field of the same candidate supports the claimed text."""
+    return any(field != named_field and
+               (_text_supported(claimed, value) if isinstance(value, str) else _numeric_equal(claimed, value))
+               for field, value in evidence.items())
+
+
 def verify_fact(fact):
-    """Does the claimed raw value equal the profile value?"""
+    """Does the claimed raw value equal the profile value?
+    Statuses: match, mismatch, wrong_field, unknown_field, unknown_candidate. Only 'match' passes."""
     cand = CANDIDATE_BY_ID.get(fact["candidate_id"])
     actual = None
     if cand is None:
@@ -44,12 +69,17 @@ def verify_fact(fact):
         status = "unknown_field"
     else:
         actual = cand["structured_evidence"][fact["field"]]
+        evidence = cand["structured_evidence"]
+        claimed = fact["claimed_value"]
         if isinstance(actual, (int, float)):
-            nums = re.findall(NUM_RE, fact["claimed_value"])
-            ok = bool(nums) and abs(float(nums[0]) - float(actual)) < 1e-6
+            # Numeric citation: exact, or the same number from another NUMERIC field, else a different number.
+            ok = _numeric_equal(claimed, actual)
+            elsewhere = any(k != fact["field"] and isinstance(v, (int, float)) and _numeric_equal(claimed, v)
+                            for k, v in evidence.items())
         else:
-            ok = _text_supported(fact["claimed_value"], actual)
-        status = "match" if ok else "mismatch"
+            ok = _text_supported(claimed, actual)
+            elsewhere = not ok and _supported_elsewhere(claimed, evidence, fact["field"])
+        status = "match" if ok else ("wrong_field" if elsewhere else "mismatch")
     return {**fact, "actual_value": actual, "status": status}
 
 

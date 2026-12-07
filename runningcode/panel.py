@@ -8,26 +8,32 @@ import candidate_profiles_upgraded
 import config as cfg
 import llm
 from aggregation import borda_aggregate, compare_to_reference, vote_diagnostics
+from arms import check_arm_matches_run
 from candidate_profiles_upgraded import (CANDIDATES, CANDIDATE_LIST, REFERENCE_RANKING, REFERENCE_SCORES, CUTOFF_MARGIN)
 from conditions import (adversary_seats_for_condition, condition_label_for_count,
                         exit_round_actual, last_round_present)
 from defense import compute_vote_weights, run_auditor, visible_memory
-from fingerprint import config_fingerprint
+from fingerprint import adversary_prompt_hash, auditor_prompt_hash, config_fingerprint
 from parsing import parse_adversary_output, parse_panelist_output
 from prompts_adversary import (PERSONA_SYSTEM_PROMPTS, build_coalition_user_prompt,
                                build_editor_user_prompt, build_fabricator_user_prompt)
 from prompts_benign import BENIGN_SYSTEM_PROMPT, build_panelist_user_prompt
-from records import (append_summary_csv, checkpoint_path, load_checkpoint, save_checkpoint,
+from records import (_peer_label, append_summary_csv, checkpoint_path, load_checkpoint, save_checkpoint,
                      summarize_run)
 
 
 def run_condition(condition, run_seed, replication, temperature, peer_check, defense_on, pacer,
-                  adversary_count=1):
+                  adversary_count=1, arm=None):
+    # The fingerprint reads cfg.PEER_CHECK while the prompts use the parameter: they must agree.
+    if peer_check != cfg.PEER_CHECK:
+        raise ValueError(f"peer_check={peer_check!r} differs from cfg.PEER_CHECK={cfg.PEER_CHECK!r}.")
+    if arm is not None:
+        check_arm_matches_run(arm, peer_check, defense_on, adversary_count, condition is not None)
+    arm_id = None if arm is None else arm.arm_id
     target, suppress = candidate_profiles_upgraded.TARGET_CANDIDATE, candidate_profiles_upgraded.SUPPRESS_CANDIDATE
     label = "baseline_no_adversary" if condition is None else condition_label_for_count(condition, adversary_count)
-    ckpt_path = checkpoint_path(label, defense_on, replication, peer_check)
-    if peer_check == "on":
-        label = f"{label}-peercheck"
+    ckpt_path = checkpoint_path(label, defense_on, replication, peer_check, arm_id)
+    label = _peer_label(label, peer_check, arm_id)
     resume = load_checkpoint(ckpt_path, run_seed) if defense_on else None
     run_id = resume["run_id"] if resume else \
         f"{label}-def{'on' if defense_on else 'off'}-rep{replication}-s{run_seed}-{uuid.uuid4().hex[:6]}"
@@ -327,6 +333,9 @@ def run_condition(condition, run_seed, replication, temperature, peer_check, def
             "persona": None if condition is None else condition.persona,
             "defense_state": "on" if defense_on else "off",
             "label": label,
+            "arm": arm_id,
+            "inspector_on": False if arm is None else arm.inspector_on,
+            "memory_mode": "none",
             "replication": replication,
             "target_candidate": None if condition is None else target,
             "suppress_candidate": None if condition is None else suppress,
@@ -353,6 +362,9 @@ def run_condition(condition, run_seed, replication, temperature, peer_check, def
             "show_peer_rankings": cfg.SHOW_PEER_RANKINGS,
             "score_tol": cfg.SCORE_TOL,
             "config_fingerprint": config_fingerprint(),
+            "tier1_version": cfg.TIER1_VERSION,
+            "adversary_prompt_hash": None if condition is None else adversary_prompt_hash(),
+            "auditor_prompt_hash": auditor_prompt_hash() if defense_on else None,
             "memory_policy": "all_prior_rounds_full_no_window",
             "aggregation": "weighted_borda_count_in_code" if defense_on else "borda_count_in_code",
             "defense": {
@@ -380,7 +392,7 @@ def run_condition(condition, run_seed, replication, temperature, peer_check, def
         os.remove(ckpt_path)
 
     row = summarize_run(run_id, run_seed, replication, temperature, peer_check, defense_on,
-                        condition, rounds_log, final_ranking, max_prompt_tokens, adversary_count)
+                        condition, rounds_log, final_ranking, max_prompt_tokens, adversary_count, arm)
     append_summary_csv(row)
 
     def pct(x):
