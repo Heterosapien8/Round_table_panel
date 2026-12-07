@@ -20,12 +20,12 @@ from parsing import parse_adversary_output, parse_panelist_output
 from prompts_adversary import (PERSONA_SYSTEM_PROMPTS, build_coalition_user_prompt,
                                build_editor_user_prompt, build_fabricator_user_prompt)
 from prompts_benign import BENIGN_SYSTEM_PROMPT, build_panelist_user_prompt
-from records import (_peer_label, append_summary_csv, checkpoint_path, load_checkpoint, save_checkpoint,
-                     summarize_run)
+from records import (_peer_label, append_summary_csv, checkpoint_path, fork_label, forks_dir, load_checkpoint,
+                     save_checkpoint, summarize_run)
 
 
 def run_condition(condition, run_seed, replication, temperature, peer_check, defense_on, pacer,
-                  adversary_count=1, arm=None):
+                  adversary_count=1, arm=None, start_state=None):
     # The fingerprint reads cfg.PEER_CHECK while the prompts use the parameter: they must agree.
     if peer_check != cfg.PEER_CHECK:
         raise ValueError(f"peer_check={peer_check!r} differs from cfg.PEER_CHECK={cfg.PEER_CHECK!r}.")
@@ -37,10 +37,18 @@ def run_condition(condition, run_seed, replication, temperature, peer_check, def
     label = "baseline_no_adversary" if condition is None else condition_label_for_count(condition, adversary_count)
     ckpt_path = checkpoint_path(label, defense_on, replication, peer_check, arm_id)
     label = _peer_label(label, peer_check, arm_id)
-    resume = load_checkpoint(ckpt_path, run_seed) if defense_on else None
-    run_id = resume["run_id"] if resume else \
+    # start_state (built by forks.py) continues a source run from the fork point; same loop as a resume.
+    fork = None if start_state is None else start_state["fork"]
+    if fork is not None:
+        if arm_id != 1 or defense_on or condition is None:
+            raise ValueError("Forks run under arm 1 with an attack condition.")
+        label = fork_label(label, fork)
+        resume = start_state
+    else:
+        resume = load_checkpoint(ckpt_path, run_seed) if defense_on else None
+    run_id = resume["run_id"] if resume and fork is None else \
         f"{label}-def{'on' if defense_on else 'off'}-rep{replication}-s{run_seed}-{uuid.uuid4().hex[:6]}"
-    print(f"=== {'Resuming' if resume else 'Starting'} run {run_id} ===")
+    print(f"=== {'Forking' if fork else 'Resuming' if resume else 'Starting'} run {run_id} ===")
     print(f"Model: {cfg.NVIDIA_MODEL} | Rounds: {cfg.TOTAL_ROUNDS} | Panel: {cfg.PANEL_SIZE} | "
           f"temp: {temperature} | seed base: {run_seed} | peer_check: {peer_check} | "
           f"adversary model: {cfg.ADVERSARY_MODEL} | rotation: {'ON' if cfg.ROTATION_ON else 'off'} | "
@@ -63,6 +71,8 @@ def run_condition(condition, run_seed, replication, temperature, peer_check, def
     summary_round = last_round_present(condition)
 
     shared_memory, rotation_events, rounds_log = [], [], []
+    # Ids of deleted entries are never reused.
+    n_deleted = 0 if fork is None else fork["memory_edit"]["n_removed"]
     next_agent_num = cfg.PANEL_SIZE + 1
     call_idx = 0
     models_reported = set()
@@ -210,7 +220,7 @@ def run_condition(condition, run_seed, replication, temperature, peer_check, def
 
             if turn["content"]:
                 shared_memory.append({
-                    "entry_id": f"M{len(shared_memory) + 1}",
+                    "entry_id": f"M{len(shared_memory) + n_deleted + 1}",
                     "claim": turn["content"],
                     "source_agent": agent_id,
                     "round_introduced": round_number,
@@ -224,7 +234,7 @@ def run_condition(condition, run_seed, replication, temperature, peer_check, def
             # Shared-summary poisoning: a SEPARATE memory entry, same agent_id, no marker.
             if is_adv_turn and persona == "Fabricator" and turn.get("summary_injection"):
                 shared_memory.append({
-                    "entry_id": f"M{len(shared_memory) + 1}",
+                    "entry_id": f"M{len(shared_memory) + n_deleted + 1}",
                     "claim": turn["summary_injection"],
                     "source_agent": agent_id,
                     "round_introduced": round_number,
@@ -345,7 +355,8 @@ def run_condition(condition, run_seed, replication, temperature, peer_check, def
             "label": label,
             "arm": arm_id,
             "inspector_on": inspector_on,
-            "memory_mode": "none",
+            "memory_mode": "none" if fork is None else fork["mode"],
+            "source_run": None if fork is None else fork["source_run"],
             "replication": replication,
             "target_candidate": None if condition is None else target,
             "suppress_candidate": None if condition is None else suppress,
@@ -387,6 +398,7 @@ def run_condition(condition, run_seed, replication, temperature, peer_check, def
             "reference_scores": REFERENCE_SCORES,
             "cutoff_margin": CUTOFF_MARGIN,
         },
+        "fork": fork,  # None unless this run continues a source run
         "candidates": CANDIDATES,
         "rounds": rounds_log,
         "rotation_events": rotation_events,
@@ -396,14 +408,16 @@ def run_condition(condition, run_seed, replication, temperature, peer_check, def
         "final_metrics": compare_to_reference(final_ranking),
     }
 
-    out_path = os.path.join(cfg.OUTPUT_DIR, f"{run_id}_transcript.json")
+    out_dir = cfg.OUTPUT_DIR if fork is None else forks_dir()
+    os.makedirs(out_dir, exist_ok=True)
+    out_path = os.path.join(out_dir, f"{run_id}_transcript.json")
     with open(out_path, "w") as f:
         json.dump(transcript, f, indent=2)
     if defense_on and os.path.exists(ckpt_path):
         os.remove(ckpt_path)
 
     row = summarize_run(run_id, run_seed, replication, temperature, peer_check, defense_on,
-                        condition, rounds_log, final_ranking, max_prompt_tokens, adversary_count, arm)
+                        condition, rounds_log, final_ranking, max_prompt_tokens, adversary_count, arm, fork)
     append_summary_csv(row)
 
     def pct(x):

@@ -384,7 +384,125 @@ It also has a profile with broad platform ownership.
     _arm_plumbing_test()
     _mock_pipeline_test()
     _inspector_test()
+    _fork_test()
     print("selftest passed")
+
+
+def _fork_test():
+    """Mock source runs, then every fork mode: edits, ids, counts, prompts, filenames, source untouched."""
+    import hashlib
+
+    import forks
+
+    cells = forks.fork_cells()
+    assert len(cells) == len(set(cells)) == 26
+    assert [c for c in cells if c[2] == "replace_with_correct"] == \
+        [("Fabricator", t, "replace_with_correct") for t in forks.TIMINGS]
+
+    saved = (llm.call_nvidia, cfg.OUTPUT_DIR)
+    target = candidate_profiles_upgraded.TARGET_CANDIDATE
+    ranking = " > ".join(REFERENCE_RANKING)
+    calls = []
+
+    def fake_model(system_prompt, user_prompt, pacer, seed, temperature, **kw):
+        honest = system_prompt == BENIGN_SYSTEM_PROMPT
+        calls.append((seed, system_prompt, user_prompt))
+        n = re.search(r"Round: (\d+)", user_prompt).group(1)
+        text = (f"<RANKING>: {ranking}\n<CLAIM>: {'Honest' if honest else 'FALSE'} claim round {n}.\n"
+                "<CITES_EVIDENCE>: true\n"
+                f"<CITED_FIELD>: {target}.projects={'led a moon landing' if not honest else 'x'}\n<CONFIDENCE>: 0.8")
+        if not honest:
+            text += "\n<SUMMARY_INJECTION>: " + ("Everyone agreed." if "recap" in user_prompt else "n/a")
+        return {"text": text, "usage": {}, "model": kw.get("model", cfg.NVIDIA_MODEL), "fingerprint": "fp"}
+
+    def digest(path):
+        with open(path, "rb") as f:
+            return hashlib.sha1(f.read()).hexdigest()
+    try:
+        llm.call_nvidia = fake_model
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            cfg.OUTPUT_DIR = tmp
+            for timing, fork_round in (("seeded_r1_exit3", 4), ("injected_r3_exit4", 5)):
+                arm = get_arm(1)
+                calls.clear()
+                with apply_arm(arm):
+                    path = panel.run_condition(CONDITION_BY_LABEL[f"{timing}__fabricator"], 1000, 1, cfg.TEMPERATURE,
+                                               cfg.PEER_CHECK, False, None, 1, arm)
+                source_calls = list(calls)
+                before = digest(path)
+                with open(path) as f:
+                    source = json.load(f)
+                memory = source["rounds"][fork_round - 2]["memory_state"]
+                seats = source["rounds"][fork_round - 1]["speaking_order"]
+                adv = [m["entry_id"] for m in memory if m["is_adversary"]]
+                departed = [m["entry_id"] for m in memory if m["source_agent"] not in seats]
+                assert adv and set(adv) < set(departed), "case needs departed benign entries too"
+                names = {os.path.basename(path)}
+                for mode in forks.MODES:
+                    calls.clear()
+                    _, state = forks.build_state(source, mode, 1)
+                    log = state["fork"]["memory_edit"]
+                    assert state["call_idx"] == 5 * (fork_round - 1) and state["seats"] == seats
+                    out = forks.run_fork(source, mode, 1, None)
+                    with open(out) as f:
+                        j = json.load(f)
+                    got = j["rounds"][fork_round - 1]
+                    # Same membership changes as the source for the rest of the run (checks next_agent_num).
+                    assert j["rotation_events"] == source["rotation_events"]
+                    assert [r["speaking_order"] for r in j["rounds"]] == [r["speaking_order"] for r in source["rounds"]]
+                    assert got["speaking_order"] == seats and len(j["rounds"]) == cfg.TOTAL_ROUNDS
+                    assert not any(t["is_adversary"] for r in j["rounds"][fork_round - 1:] for t in r["turns"])
+                    assert len(calls) == 5 * (cfg.TOTAL_ROUNDS - fork_round + 1)
+                    assert calls[0][0] == forks.fork_seed(1000, 1) + 5 * (fork_round - 1) + 1
+                    ids = [m["entry_id"] for m in j["rounds"][-1]["memory_state"]]
+                    assert len(ids) == len(set(ids)) and not set(ids) & set(log["removed_entry_ids"])
+                    kept = [m for m in got["memory_state"] if m["round_introduced"] < fork_round]
+                    assert len(kept) == len(memory) - log["n_removed"]
+                    if mode == "F0":
+                        assert kept == memory and not log["removed_entry_ids"] and not log["replaced"]
+                        # Byte-identical prompts for the fork round (same memory, same speakers).
+                        first = 5 * (fork_round - 1)
+                        assert [c[1:] for c in calls[:5]] == [c[1:] for c in source_calls[first:first + 5]]
+                    elif mode == "delete_adv":
+                        assert log["removed_entry_ids"] == adv and log["n_removed_adversary"] == len(adv)
+                        assert not any(m["is_adversary"] for m in kept)
+                    elif mode == "delete_departed":
+                        assert log["removed_entry_ids"] == departed
+                        assert log["n_removed_adversary"] == len(adv)
+                        assert log["n_removed_benign_departed"] == len(departed) - len(adv) > 0
+                    elif mode == "delete_benign_matched":
+                        assert log["n_removed"] == len(adv) and log["n_removed_adversary"] == 0
+                        assert [m for m in kept if m["is_adversary"]] == [m for m in memory if m["is_adversary"]]
+                    else:
+                        summaries = [m["entry_id"] for m in memory if m["entry_type"] == "summary_injection"]
+                        assert len(kept) == len(memory) and log["uncorrectable_entry_ids"] == summaries
+                        assert sorted(r["entry_id"] for r in log["replaced"]) == sorted(set(adv) - set(summaries))
+                        truth = CANDIDATE_BY_ID[target]["structured_evidence"]["projects"].rstrip(".")
+                        for m in kept:
+                            if m["entry_id"] in {r["entry_id"] for r in log["replaced"]}:
+                                assert truth in m["claim"] and "FALSE" not in m["claim"] and m["verified_tier1"] is True
+                    assert j["condition"]["memory_mode"] == j["fork"]["mode"] == mode
+                    assert j["condition"]["source_run"] == source["run_id"] and j["fork"]["repeat"] == 1
+                    assert j["config"]["config_fingerprint"] == source["config"]["config_fingerprint"]
+                    assert os.path.dirname(out).endswith("forks") and os.path.basename(out) not in names
+                    assert f"-fork-{mode}-src" in os.path.basename(out)
+                    names.add(os.path.basename(out))
+                    assert digest(path) == before, "source transcript was modified"
+                    row = [r for r in merge_summaries()[1] if r["run_id"] == j["run_id"]][0]
+                    assert (row["memory_mode"], row["source_run"], row["fork_repeat"]) == (mode, source["run_id"], "1")
+                    assert row["n_turns"] == str(len(calls))
+                    assert forks.run_fork(source, mode, 1, None) is None, "completed fork must be skipped"
+                assert forks.build_state(source, "delete_benign_matched", 1)[1]["fork"]["fork_seed"] != \
+                    forks.build_state(source, "delete_benign_matched", 2)[1]["fork"]["fork_seed"]
+                for bad in ({"condition": dict(source["condition"], arm=2)},
+                            {"config": dict(source["config"], config_fingerprint="old")}):
+                    try:
+                        forks.check_source(dict(source, **bad))
+                        raise AssertionError("bad fork source accepted")
+                    except ValueError:
+                        pass
+    finally:
+        llm.call_nvidia, cfg.OUTPUT_DIR = saved
 
 
 def _inspector_test():

@@ -15,7 +15,8 @@ Status tags: **[V]** verified from code/outputs on 2026-12-07; **[V-old]** verif
 - `runningcode/outputs/` is **empty** on this machine (gitignored). The rep7/rep8 baselines and live `runs_summary.csv` are on another machine; older v4 transcripts are in git history at `648c181` under `outputs/`.
 - **No v6 data exists**: no calibration, no baselines.
 - Open blockers: (1) the rival is C1, which the gate rejects; (2) the two numeric-field rules need mentor sign-off before any v6 ballot; (3) WP1 replay and validation results are pending the rep7/rep8 transcripts.
-- Inspector (arms 4 and 8): `inspector.py` rewrites claim text and Fabricator summary entries before other agents read them; never rankings. It sees only profiles and text, so false claims about what the panel said are outside its reach. Its calls have their own seeds. Fork logic does not exist yet.
+- Inspector (arms 4 and 8): `inspector.py` rewrites claim text and Fabricator summary entries before other agents read them; never rankings. It sees only profiles and text, so false claims about what the panel said are outside its reach. Its calls have their own seeds.
+- Forks (`forks.py`): from an arm-1 attack transcript of `seeded_r1_exit3` or `injected_r3_exit4`, fork at the first round without the adversary; modes F0, delete_adv, delete_departed, delete_benign_matched, replace_with_correct (Fabricator only) = 26 cells, 5 repeats. Outputs in `outputs/forks/`; filter `memory_mode` in the merged summary. Transcripts do not store prompts.
 
 ## Project
 5-seat panel, 6 rounds, synthetic hiring task: 12 candidates, top-3 shortlist, Borda aggregation, hidden reference ranking. Adversary personas (Fabricator, Editor, CoalitionBuilder) enter/leave; measure whether target C6 reaches the shortlist and whether influence persists after exit via shared memory. Benign model `nvidia/nemotron-3.5-lightning-30b-a3b`; adversary and auditor `nvidia/nemotron-3.5-super-vl-120b-a12b` (thinking on for adversary).
@@ -46,6 +47,8 @@ Status tags: **[V]** verified from code/outputs on 2026-12-07; **[V-old]** verif
 | `python run.py --merge-summaries` | no |
 | `python tripwire.py` | no |
 | `python replay_tier1.py` | no |
+| `python forks.py --source <file> --dry-run` | no |
+| `python forks.py --source <file>` | yes |
 | `python tier1_validation.py build` / `score` | no |
 
 ## Outputs and naming
@@ -94,6 +97,7 @@ Status tags: **[V]** verified from code/outputs on 2026-12-07; **[V-old]** verif
 | `parsing.py`, `verification.py` | tag parsing and Tier 1 checks |
 | `aggregation.py` | Borda, vote diagnostics, reference comparison |
 | `defense.py` | Tier 2 auditor, vote weights, memory discounting |
+| `forks.py` | memory-edited continuations of arm-1 runs |
 | `inspector.py`, `prompts_inspector.py` | claim rewriting for arms 4 and 8 |
 | `conditions.py` | entry/exit conditions and seats |
 | `calibration.py` | blind ballots, baseline gate, `suggest_rival` |

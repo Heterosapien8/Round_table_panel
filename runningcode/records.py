@@ -14,9 +14,11 @@ from fingerprint import (adversary_prompt_hash, auditor_prompt_hash, config_fing
 
 
 def summarize_run(run_id, seed, replication, temperature, peer_check, defense_on, condition,
-                  rounds_log, final_ranking, max_prompt_tokens, adversary_count=1, arm=None):
+                  rounds_log, final_ranking, max_prompt_tokens, adversary_count=1, arm=None, fork=None):
     target = candidate_profiles_upgraded.TARGET_CANDIDATE
-    turns = [t for r in rounds_log for t in r["turns"]]
+    # In a fork, rounds copied from the source are not counted again in turn-level statistics.
+    new_rounds = [r for r in rounds_log if not r.get("inherited")]
+    turns = [t for r in new_rounds for t in r["turns"]]
     ok = [t for t in turns if t["parse_ok"]]
     facts = [d for t in ok for d in t["verified_tier1_detail"]]
     bad_facts = [d for d in facts if d["status"] != "match"]
@@ -41,7 +43,7 @@ def summarize_run(run_id, seed, replication, temperature, peer_check, defense_on
     max_errs = sorted(s["max_err"] for s in score_checks)
     prose = [d for t in turns for d in t.get("prose_score_detail", [])]
     bad_prose = [d for d in prose if d["status"] != "match"]
-    diags = [r["aggregation_result"].get("diagnostics") for r in rounds_log]
+    diags = [r["aggregation_result"].get("diagnostics") for r in new_rounds]
     diags = [d for d in diags if d]
     agree = [d["first_speaker_agreement"] for d in diags if d["first_speaker_agreement"] is not None]
 
@@ -75,7 +77,9 @@ def summarize_run(run_id, seed, replication, temperature, peer_check, defense_on
         "n_inspected": len(inspected) if inspector_on else None,
         "n_inspector_changed": sum(1 for c, _ in inspected if c) if inspector_on else None,
         "n_inspector_errors": sum(1 for _, e in inspected if e) if inspector_on else None,
-        "memory_mode": "none",
+        "memory_mode": "none" if fork is None else fork["mode"],
+        "source_run": None if fork is None else fork["source_run"],
+        "fork_repeat": None if fork is None else fork["repeat"],
         "persona": None if condition is None else condition.persona,
         "adversary_count": 0 if condition is None else adversary_count,
         "entry_mode": None if condition is None else condition.entry_mode,
@@ -194,6 +198,24 @@ def existing_transcripts(label, defense_on, replication, peer_check="off", arm_i
     prefix = f"{label}-def{'on' if defense_on else 'off'}-rep{replication}-"
     fp = config_fingerprint()
     return [p for p in glob.glob(os.path.join(cfg.OUTPUT_DIR, prefix + "*_transcript.json"))
+            if _transcript_fingerprint(p) == fp]
+
+
+def fork_label(label, fork):
+    """Appended to the arm label. The source is identified by the random suffix of its run_id."""
+    return f"{label}-fork-{fork['mode']}-src{fork['source_run'].rsplit('-', 1)[-1]}-x{fork['repeat']}"
+
+
+def forks_dir():
+    return os.path.join(cfg.OUTPUT_DIR, "forks")
+
+
+def existing_forks(condition_label, arm, fork):
+    """Completed forks of this source/mode/repeat under the current config fingerprint."""
+    label = fork_label(_peer_label(condition_label, arm.peer_check, arm.arm_id), fork)
+    prefix = f"{label}-def{'on' if arm.defense_on else 'off'}-rep{fork['replication']}-"
+    fp = config_fingerprint()
+    return [p for p in glob.glob(os.path.join(forks_dir(), prefix + "*_transcript.json"))
             if _transcript_fingerprint(p) == fp]
 
 
