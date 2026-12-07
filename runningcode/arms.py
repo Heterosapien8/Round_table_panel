@@ -40,19 +40,10 @@ def get_arm(arm_id):
     return _BY_ID[arm_id]
 
 
-def require_runnable(arm):
-    if arm.inspector_on:
-        raise NotImplementedError(
-            f"Arm {arm.arm_id} needs the inspector, which does not exist yet (WP3). "
-            "Remove arms 4 and 8 from ARMS in config.py.")
-    return arm
-
-
 @contextlib.contextmanager
 def apply_arm(arm):
     """Point cfg at this arm for the duration of the block, then restore. Fingerprint, prompts and the
     panel loop all read cfg.ROTATION_ON / cfg.PEER_CHECK, so they cannot disagree inside the block."""
-    require_runnable(arm)
     saved = (cfg.ROTATION_ON, cfg.PEER_CHECK, cfg.DEFENSE_ON)
     cfg.ROTATION_ON, cfg.PEER_CHECK, cfg.DEFENSE_ON = arm.rotation_on, arm.peer_check, arm.defense_on
     try:
@@ -62,8 +53,8 @@ def apply_arm(arm):
 
 
 def check_arm_matches_run(arm, peer_check, defense_on, adversary_count, has_adversary):
-    """Refuse to label a run with an arm it was not actually run under."""
-    require_runnable(arm)
+    """Refuse to label a run with an arm it was not actually run under.
+    inspector_on has no cfg switch: panel.run_condition reads it straight from the arm."""
     wrong = [name for name, ok in (
         ("cfg.ROTATION_ON", cfg.ROTATION_ON == arm.rotation_on),
         ("cfg.PEER_CHECK", cfg.PEER_CHECK == arm.peer_check),

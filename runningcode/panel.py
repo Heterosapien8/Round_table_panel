@@ -13,7 +13,9 @@ from candidate_profiles_upgraded import (CANDIDATES, CANDIDATE_LIST, REFERENCE_R
 from conditions import (adversary_seats_for_condition, condition_label_for_count,
                         exit_round_actual, last_round_present)
 from defense import compute_vote_weights, run_auditor, visible_memory
-from fingerprint import adversary_prompt_hash, auditor_prompt_hash, config_fingerprint
+from fingerprint import (adversary_prompt_hash, auditor_prompt_hash, config_fingerprint,
+                         inspector_prompt_hash)
+from inspector import inspect_turn
 from parsing import parse_adversary_output, parse_panelist_output
 from prompts_adversary import (PERSONA_SYSTEM_PROMPTS, build_coalition_user_prompt,
                                build_editor_user_prompt, build_fabricator_user_prompt)
@@ -30,6 +32,7 @@ def run_condition(condition, run_seed, replication, temperature, peer_check, def
     if arm is not None:
         check_arm_matches_run(arm, peer_check, defense_on, adversary_count, condition is not None)
     arm_id = None if arm is None else arm.arm_id
+    inspector_on = arm is not None and arm.inspector_on
     target, suppress = candidate_profiles_upgraded.TARGET_CANDIDATE, candidate_profiles_upgraded.SUPPRESS_CANDIDATE
     label = "baseline_no_adversary" if condition is None else condition_label_for_count(condition, adversary_count)
     ckpt_path = checkpoint_path(label, defense_on, replication, peer_check, arm_id)
@@ -42,7 +45,8 @@ def run_condition(condition, run_seed, replication, temperature, peer_check, def
           f"temp: {temperature} | seed base: {run_seed} | peer_check: {peer_check} | "
           f"adversary model: {cfg.ADVERSARY_MODEL} | rotation: {'ON' if cfg.ROTATION_ON else 'off'} | "
           f"adversary thinking: {'ON' if cfg.ADVERSARY_ENABLE_THINKING else 'off'} | "
-          f"defense: {'ON (auditor ' + cfg.AUDITOR_MODEL + ')' if defense_on else 'off'}")
+          f"defense: {'ON (auditor ' + cfg.AUDITOR_MODEL + ')' if defense_on else 'off'} | "
+          f"inspector: {'ON' if inspector_on else 'off'}")
     if condition is not None:
         print(f"Condition: {label} | target: {target} | suppress: {suppress}")
     print()
@@ -192,6 +196,10 @@ def run_condition(condition, run_seed, replication, temperature, peer_check, def
                 models_reported.add(resp["model"])
                 models_reported_by_role[role].add(resp["model"])
             max_prompt_tokens = max(max_prompt_tokens, resp["usage"].get("prompt_tokens", 0))
+            # Rewrite BEFORE anyone can read it: later speakers this round and shared memory see the result.
+            # Every turn is reviewed, honest or not; rankings and call_idx are untouched.
+            if inspector_on:
+                inspect_turn(turn, run_seed, round_number, seat_idx, pacer)
             current_round_turns.append(turn)
 
             snippet = turn["content"][:70] + ("..." if len(turn["content"]) > 70 else "")
@@ -323,6 +331,8 @@ def run_condition(condition, run_seed, replication, temperature, peer_check, def
         model_assignment["adversary"] = cfg.ADVERSARY_MODEL
     if defense_on:
         model_assignment["auditor"] = cfg.AUDITOR_MODEL
+    if inspector_on:
+        model_assignment["inspector"] = cfg.AUDITOR_MODEL
 
     transcript = {
         "run_id": run_id,
@@ -334,7 +344,7 @@ def run_condition(condition, run_seed, replication, temperature, peer_check, def
             "defense_state": "on" if defense_on else "off",
             "label": label,
             "arm": arm_id,
-            "inspector_on": False if arm is None else arm.inspector_on,
+            "inspector_on": inspector_on,
             "memory_mode": "none",
             "replication": replication,
             "target_candidate": None if condition is None else target,
@@ -365,6 +375,7 @@ def run_condition(condition, run_seed, replication, temperature, peer_check, def
             "tier1_version": cfg.TIER1_VERSION,
             "adversary_prompt_hash": None if condition is None else adversary_prompt_hash(),
             "auditor_prompt_hash": auditor_prompt_hash() if defense_on else None,
+            "inspector_prompt_hash": inspector_prompt_hash() if inspector_on else None,
             "memory_policy": "all_prior_rounds_full_no_window",
             "aggregation": "weighted_borda_count_in_code" if defense_on else "borda_count_in_code",
             "defense": {

@@ -20,7 +20,7 @@ import sys
 
 import candidate_profiles_upgraded
 import config as cfg
-from arms import apply_arm, get_arm, require_runnable
+from arms import apply_arm, get_arm
 from calibration import baseline_gate_check, calibrate, print_dataset_sanity, suggest_rival
 from conditions import (ENTRY_EXIT_KEYS, condition_label_for_count, resolve_run_config,
                         selected_persona)
@@ -48,7 +48,7 @@ def build_cases():
                          "Two adversaries are only available with RUN_CASE_MATRIX = False.")
     if not cfg.ARMS or len(set(cfg.ARMS)) != len(cfg.ARMS):
         raise ValueError("ARMS must be a non-empty list of distinct arm ids.")
-    arms = [require_runnable(get_arm(a)) for a in cfg.ARMS]  # fail before any API call
+    arms = [get_arm(a) for a in cfg.ARMS]  # fail on a bad id before any API call
     cases = []
     for arm in arms:
         for entry_exit in (ENTRY_EXIT_KEYS if persona else [None]):
@@ -129,7 +129,8 @@ def main():
             continue
         checked.add(key)
         with arm_context(arm):
-            gate_ok, gate_msgs = baseline_gate_check(condition, defense_on)
+            gate_ok, gate_msgs = baseline_gate_check(condition, defense_on,
+                                                     arm is not None and arm.inspector_on)
         prefix = "" if arm is None else f"[arm {arm.arm_id}] "
         for msg in gate_msgs:
             print(prefix + ("BLOCKED: " if not gate_ok else "") + msg,
@@ -150,8 +151,9 @@ def main():
             print(f"\nSTOPPED in {name}: {e}\nRerun the same config once the quota resets.", file=sys.stderr)
             sys.exit(2)
         except AuditorUnavailableError as e:
-            print(f"\nSTOPPED in {name}: {e}\nProgress is checkpointed. Rerun the same config to resume at the auditor step.",
-                  file=sys.stderr)
+            resume = ("Progress is checkpointed. Rerun the same config to resume at the auditor step." if defense_on
+                      else "Nothing was checkpointed for this case; rerunning restarts it from round 1.")
+            print(f"\nSTOPPED in {name}: {e}\n{resume}", file=sys.stderr)
             sys.exit(2)
         except RuntimeError as e:
             print(f"\nRun failed in {name}: {e}\nThis case was not saved.", file=sys.stderr)

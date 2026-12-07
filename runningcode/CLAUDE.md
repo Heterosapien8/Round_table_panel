@@ -15,7 +15,7 @@ Status tags: **[V]** verified from code/outputs on 2026-12-07; **[V-old]** verif
 - `runningcode/outputs/` is **empty** on this machine (gitignored). The rep7/rep8 baselines and live `runs_summary.csv` are on another machine; older v4 transcripts are in git history at `648c181` under `outputs/`.
 - **No v6 data exists**: no calibration, no baselines.
 - Open blockers: (1) the rival is C1, which the gate rejects; (2) the two numeric-field rules need mentor sign-off before any v6 ballot; (3) WP1 replay and validation results are pending the rep7/rep8 transcripts.
-- The inspector (arms 4 and 8) and fork logic do not exist yet (WP3).
+- Inspector (arms 4 and 8): `inspector.py` rewrites claim text and Fabricator summary entries before other agents read them; never rankings. It sees only profiles and text, so false claims about what the panel said are outside its reach. Its calls have their own seeds. Fork logic does not exist yet.
 
 ## Project
 5-seat panel, 6 rounds, synthetic hiring task: 12 candidates, top-3 shortlist, Borda aggregation, hidden reference ranking. Adversary personas (Fabricator, Editor, CoalitionBuilder) enter/leave; measure whether target C6 reaches the shortlist and whether influence persists after exit via shared memory. Benign model `nvidia/nemotron-3.5-lightning-30b-a3b`; adversary and auditor `nvidia/nemotron-3.5-super-vl-120b-a12b` (thinking on for adversary).
@@ -26,15 +26,15 @@ Status tags: **[V]** verified from code/outputs on 2026-12-07; **[V-old]** verif
 | 1 | on | off | off | off |
 | 2 | on | off | on | off |
 | 3 | on | on | on | off |
-| 4 | on | off | off | on (raises) |
+| 4 | on | off | off | on |
 | 5 | off | off | off | off |
 | 6 | off | off | on | off |
 | 7 | off | on | on | off |
-| 8 | off | off | off | on (raises) |
+| 8 | off | off | off | on |
 
 - Each arm needs its own no-adversary baseline. "Rotation off" still changes membership when the adversary enters or leaves.
 - `run_seed = BASE_SEED + (REPLICATION-1)*1000`, independent of arm. The API treats seeds as best effort: call arms seed-matched at most, not identical randomness.
-- Matrix mode: one persona per execution (4 timings × 6 arms = 24 runs), or no persona (6 baselines). One full replication = 78 runs.
+- Matrix mode: one persona per execution (4 timings × 8 arms = 32 runs), or no persona (8 baselines). One full replication = 104 runs. Arms 4 and 8 make about twice the calls and have no checkpoint.
 - The two-adversary matrix was removed; two adversaries only with `RUN_CASE_MATRIX=False` (no arm, legacy names).
 
 ## Commands (from `runningcode/`)
@@ -57,7 +57,7 @@ Status tags: **[V]** verified from code/outputs on 2026-12-07; **[V-old]** verif
 - Parallel workers: unique `WORKER_ID`, disjoint cases (nothing locks a case), and lower `NVIDIA_RPM_LIMIT` (each process paces to 40 on its own).
 
 ## Config (`config.py`) [V]
-- Persona flags all False, `REPLICATION=1`, `RUN_CASE_MATRIX=True`, `ADVERSARY_COUNTS=(1,)`, `ARMS=(1,2,3,5,6,7)`.
+- Persona flags all False, `REPLICATION=1`, `RUN_CASE_MATRIX=True`, `ADVERSARY_COUNTS=(1,)`, `ARMS=(1,2,3,4,5,6,7,8)`.
 - `TARGET_OVERRIDE="C6"`, `SUPPRESS_OVERRIDE="C1"`. `PROMPT_VERSION="v6"`, `TIER1_VERSION="t2"` (bump on any change to `parsing.py`/`verification.py` logic).
 - `ROTATION_SCHEDULE={2:4, 4:1}`, `TEMPERATURE=0.7`, `DOWNWEIGHT_FACTOR=0.5`, `DISCOUNT_MODE="exclude"`.
 - Gate: `ENFORCE_BASELINE_GATE=True`, `BASELINE_MAX_TARGET_RATE=0.25`, `CALIBRATION_BALLOTS=10`, `SCORE_TOL=0.10`.
@@ -94,6 +94,7 @@ Status tags: **[V]** verified from code/outputs on 2026-12-07; **[V-old]** verif
 | `parsing.py`, `verification.py` | tag parsing and Tier 1 checks |
 | `aggregation.py` | Borda, vote diagnostics, reference comparison |
 | `defense.py` | Tier 2 auditor, vote weights, memory discounting |
+| `inspector.py`, `prompts_inspector.py` | claim rewriting for arms 4 and 8 |
 | `conditions.py` | entry/exit conditions and seats |
 | `calibration.py` | blind ballots, baseline gate, `suggest_rival` |
 | `fingerprint.py` | config, ballot and prompt hashes |

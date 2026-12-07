@@ -16,7 +16,7 @@ PERSONA_COALITION_BUILDER = False
 # The arm overrides ROTATION_ON, PEER_CHECK and DEFENSE_ON below.
 RUN_CASE_MATRIX = True
 ADVERSARY_COUNTS = (1,)     # matrix mode accepts only (1,)
-ARMS = (1, 2, 3, 5, 6, 7)   # arms 4 and 8 need the inspector (WP3)
+ARMS = (1, 2, 3, 4, 5, 6, 7, 8)   # arms 4 and 8 add one inspector call per turn
 
 # Used only when RUN_CASE_MATRIX = False. Set to 2 to run a single condition
 # with two adversaries.

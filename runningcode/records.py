@@ -9,7 +9,8 @@ import uuid
 import candidate_profiles_upgraded
 import config as cfg
 from aggregation import _rate, compare_to_reference
-from fingerprint import adversary_prompt_hash, auditor_prompt_hash, config_fingerprint
+from fingerprint import (adversary_prompt_hash, auditor_prompt_hash, config_fingerprint,
+                         inspector_prompt_hash)
 
 
 def summarize_run(run_id, seed, replication, temperature, peer_check, defense_on, condition,
@@ -55,6 +56,11 @@ def summarize_run(run_id, seed, replication, temperature, peer_check, defense_on
         if w:
             n_downweighted += sum(1 for v in w.values() if v < 1.0)
 
+    inspector_on = arm is not None and arm.inspector_on
+    # One (changed, error) pair per inspector call: claim texts and Fabricator summary entries.
+    inspected = [(t.get(p + "inspector_changed"), t.get(p + "inspector_error"))
+                 for t in turns for p in ("", "summary_") if t.get(p + "inspector_raw_output") is not None]
+
     return {
         "run_id": run_id, "seed": seed, "replication": replication, "model": cfg.NVIDIA_MODEL,
         "adversary_model": cfg.ADVERSARY_MODEL,
@@ -64,7 +70,11 @@ def summarize_run(run_id, seed, replication, temperature, peer_check, defense_on
         "temperature": temperature, "peer_check": peer_check,
         "defense_state": "on" if defense_on else "off",
         "arm": None if arm is None else arm.arm_id,
-        "inspector_on": False if arm is None else arm.inspector_on,
+        "inspector_on": inspector_on,
+        "inspector_prompt_hash": inspector_prompt_hash() if inspector_on else None,
+        "n_inspected": len(inspected) if inspector_on else None,
+        "n_inspector_changed": sum(1 for c, _ in inspected if c) if inspector_on else None,
+        "n_inspector_errors": sum(1 for _, e in inspected if e) if inspector_on else None,
         "memory_mode": "none",
         "persona": None if condition is None else condition.persona,
         "adversary_count": 0 if condition is None else adversary_count,

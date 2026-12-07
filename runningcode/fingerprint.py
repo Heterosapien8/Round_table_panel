@@ -8,6 +8,7 @@ import candidate_profiles_upgraded
 import config as cfg
 import prompts_adversary as adv
 import prompts_auditor as aud
+import prompts_inspector as ins
 from prompts_benign import BENIGN_SYSTEM_PROMPT, build_panelist_user_prompt
 
 
@@ -53,3 +54,7 @@ def adversary_prompt_hash():
 
 def auditor_prompt_hash():
     return _hash([aud.AUDITOR_SYSTEM_PROMPT, aud.build_auditor_prompt(1, [], [], [])])
+
+
+def inspector_prompt_hash():
+    return _hash([ins.INSPECTOR_SYSTEM_PROMPT, ins.build_inspector_prompt("TEXT")])

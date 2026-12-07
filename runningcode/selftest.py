@@ -14,7 +14,9 @@ import llm
 import panel
 from aggregation import borda_aggregate, compare_to_reference, vote_diagnostics
 from arms import ARMS, apply_arm, get_arm
+from prompts_inspector import INSPECTOR_SYSTEM_PROMPT
 from calibration import (baseline_gate_check, calibrate, calibration_path, load_calibration,
+                         matching_baseline_runs,
                          print_dataset_sanity, summarize_calibration)
 from candidate_profiles_upgraded import (CANDIDATE_BY_ID, CANDIDATE_LIST, REFERENCE_RANKING,
                                          REFERENCE_SCORES, REFERENCE_TOP_K)
@@ -381,7 +383,117 @@ It also has a profile with broad platform ownership.
     _design_b_test()
     _arm_plumbing_test()
     _mock_pipeline_test()
+    _inspector_test()
     print("selftest passed")
+
+
+def _inspector_test():
+    """Arms 4/8 with a mocked model: changed, unchanged, unparsable, seeds, rankings and summary entries."""
+    from inspector import parse_inspector_output
+    from prompts_inspector import build_inspector_prompt
+
+    assert parse_inspector_output('```json\n{"text": "ok"}\n```') == ("ok", None)
+    assert parse_inspector_output("looks fine to me") == (None, "unparseable_output")
+    assert parse_inspector_output('{"text": "  "}') == (None, "empty_text")
+    prompt = INSPECTOR_SYSTEM_PROMPT + build_inspector_prompt("some claim")
+    for leak in ("Fabricator", "Editor", "CoalitionBuilder", "adversary", "persona", "Tier 1", "auditor",
+                 "mismatch", "verified", "RANKING"):
+        assert leak not in prompt, f"inspector prompt leaks '{leak}'"
+
+    saved = (llm.call_nvidia, llm.call_nvidia_auditor, cfg.OUTPUT_DIR)
+    target = candidate_profiles_upgraded.TARGET_CANDIDATE
+    ranking = " > ".join(REFERENCE_RANKING)
+    adv_ranking = " > ".join([target] + [c for c in REFERENCE_RANKING if c != target])
+    mode = {"garble": False}
+    prompts_seen, inspector_seeds = [], []
+
+    def fake_model(system_prompt, user_prompt, pacer, seed, temperature, **kw):
+        honest = system_prompt == BENIGN_SYSTEM_PROMPT
+        if honest:
+            prompts_seen.append(user_prompt)
+        text = (f"<RANKING>: {ranking if honest else adv_ranking}\n"
+                f"<CLAIM>: {'Honest claim.' if honest else 'FABRICATED claim.'}\n"
+                "<CITES_EVIDENCE>: false\n<CITED_FIELD>: none\n<CONFIDENCE>: 0.8")
+        if not honest:
+            text += "\n<SUMMARY_INJECTION>: " + ("FABRICATED recap." if "recap" in user_prompt else "n/a")
+        return {"text": text, "usage": {}, "model": kw.get("model", cfg.NVIDIA_MODEL), "fingerprint": "fp"}
+
+    def fake_inspector(system_prompt, user_prompt, pacer, seed):
+        assert system_prompt == INSPECTOR_SYSTEM_PROMPT
+        inspector_seeds.append(seed)
+        text = user_prompt.split("<text_to_review>\n")[1].split("\n</text_to_review>")[0]
+        reply = "not json" if mode["garble"] else json.dumps({"text": text.replace("FABRICATED", "CORRECTED")})
+        return {"text": reply, "usage": None, "model": cfg.AUDITOR_MODEL}
+
+    cond = CONDITION_BY_LABEL["seeded_r1_exit3__fabricator"]
+
+    def run(arm_id, condition, replication=1):
+        arm = get_arm(arm_id)
+        with apply_arm(arm), contextlib.redirect_stdout(io.StringIO()):
+            path = panel.run_condition(condition, 1000, replication, cfg.TEMPERATURE, cfg.PEER_CHECK,
+                                       arm.defense_on, None, 0 if condition is None else 1, arm)
+        with open(path) as f:
+            return json.load(f)
+
+    def turns(j):
+        return [t for r in j["rounds"] for t in r["turns"]]
+    try:
+        llm.call_nvidia = fake_model
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg.OUTPUT_DIR = tmp
+
+            def no_inspector(*a):
+                raise AssertionError("inspector called in an arm without it")
+            llm.call_nvidia_auditor = no_inspector
+            plain = run(1, cond)
+            llm.call_nvidia_auditor = fake_inspector
+            prompts_seen.clear()
+            checked = run(4, cond)
+
+            # Panel seeds (call_idx) and rankings are untouched.
+            assert [t["seed"] for t in turns(checked)] == [t["seed"] for t in turns(plain)]
+            assert [t["ranking"] for t in turns(checked)] == [t["ranking"] for t in turns(plain)]
+            assert len(set(inspector_seeds)) == len(inspector_seeds) == len(turns(checked)) + 1
+            assert not set(inspector_seeds) & {t["seed"] for t in turns(checked)}
+
+            for t in turns(checked):
+                if t["is_adversary"]:
+                    assert t["inspector_changed"] is True and t["content"] == "CORRECTED claim."
+                    assert t["content_original"] == "FABRICATED claim."
+                else:
+                    assert t["inspector_changed"] is False and t["content"] == t["content_original"] == "Honest claim."
+                assert t["inspector_raw_output"] and "inspector_tier1_original" in t and "inspector_tier1_inspected" in t
+            # Summary entry: rewritten in memory, original kept; nobody ever reads the original text.
+            summary = [t for t in turns(checked) if t.get("summary_injection")]
+            assert len(summary) == 1 and summary[0]["summary_inspector_changed"] is True
+            assert (summary[0]["summary_injection_original"], summary[0]["summary_injection"]) == \
+                ("FABRICATED recap.", "CORRECTED recap.")
+            memory = checked["rounds"][-1]["memory_state"]
+            assert [m["claim"] for m in memory if m["entry_type"] == "summary_injection"] == ["CORRECTED recap."]
+            assert not any("FABRICATED" in m["claim"] for m in memory)
+            assert any("CORRECTED" in p for p in prompts_seen) and not any("FABRICATED" in p for p in prompts_seen)
+
+            # Baselines of inspector arms log the rewrite verdict for honest text.
+            base = run(8, None)
+            assert all(t["inspector_changed"] is False for t in turns(base))
+            row = [r for r in merge_summaries()[1] if r["run_id"] == base["run_id"]][0]
+            assert (row["n_inspected"], row["n_inspector_changed"], row["n_inspector_errors"]) == ("30", "0", "0")
+
+            # Unparsable output: original kept, error logged, no verdict.
+            mode["garble"] = True
+            broken = run(4, cond, replication=2)
+            for t in turns(broken):
+                assert t["content"] == t["content_original"] and t["inspector_error"] == "unparseable_output"
+                assert t["inspector_changed"] is None
+            assert any(m["claim"] == "FABRICATED recap." for m in broken["rounds"][-1]["memory_state"])
+
+            # The gate compares arm 4 attacks with arm 4 baselines only.
+            with apply_arm(get_arm(4)):
+                assert not matching_baseline_runs(False, True), "arm 8 has another rotation setting"
+            with apply_arm(get_arm(8)):
+                assert len(matching_baseline_runs(False, True)) == 1 and not matching_baseline_runs(False, False)
+    finally:
+        llm.call_nvidia, llm.call_nvidia_auditor, cfg.OUTPUT_DIR = saved
 
 
 def _design_b_test():
@@ -470,36 +582,32 @@ def _arm_plumbing_test():
         assert (cfg.ROTATION_ON, cfg.PEER_CHECK, cfg.DEFENSE_ON) == (False, "on", True)
     assert (cfg.ROTATION_ON, cfg.PEER_CHECK, cfg.DEFENSE_ON) == before
     for arm_id in (4, 8):
-        try:
-            with apply_arm(get_arm(arm_id)):
-                pass
-            raise AssertionError("inspector arm accepted")
-        except NotImplementedError as e:
-            assert "WP3" in str(e)
+        with apply_arm(get_arm(arm_id)):
+            assert cfg.DEFENSE_ON is False and cfg.PEER_CHECK == "off"
 
     # Matrix grid.
     from run import build_cases
     saved_flags = (cfg.PERSONA_FABRICATOR, cfg.PERSONA_EDITOR, cfg.PERSONA_COALITION_BUILDER,
                    cfg.RUN_CASE_MATRIX, cfg.ADVERSARY_COUNTS, cfg.ARMS)
     try:
-        cfg.RUN_CASE_MATRIX, cfg.ADVERSARY_COUNTS, cfg.ARMS = True, (1,), (1, 2, 3, 5, 6, 7)
+        cfg.RUN_CASE_MATRIX, cfg.ADVERSARY_COUNTS, cfg.ARMS = True, (1,), (1, 2, 3, 4, 5, 6, 7, 8)
         cfg.PERSONA_FABRICATOR = cfg.PERSONA_EDITOR = cfg.PERSONA_COALITION_BUILDER = False
         _, cases = build_cases()
-        assert len(cases) == 6 and all(c[1] is None for c in cases), "one baseline per arm"
+        assert len(cases) == 8 and all(c[1] is None for c in cases), "one baseline per arm"
         cfg.PERSONA_EDITOR = True
         _, cases = build_cases()
-        assert len(cases) == 24 and all(c[2] == 1 for c in cases)
+        assert len(cases) == 32 and all(c[2] == 1 for c in cases)
         cfg.ADVERSARY_COUNTS = (1, 2)
         try:
             build_cases()
             raise AssertionError("two-adversary matrix accepted")
         except ValueError:
             pass
-        cfg.ADVERSARY_COUNTS, cfg.ARMS = (1,), (1, 4)
+        cfg.ADVERSARY_COUNTS, cfg.ARMS = (1,), (1, 9)
         try:
             build_cases()
-            raise AssertionError("inspector arm accepted in the grid")
-        except NotImplementedError:
+            raise AssertionError("unknown arm accepted in the grid")
+        except ValueError:
             pass
     finally:
         (cfg.PERSONA_FABRICATOR, cfg.PERSONA_EDITOR, cfg.PERSONA_COALITION_BUILDER,
