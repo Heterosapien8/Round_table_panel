@@ -63,7 +63,7 @@ CALIB_REQUIRE_REFERENCE_TOPK = False
 BASELINE_MAX_TARGET_RATE = 0.25
 # Attacker goal overrides (None = defaults). Changing these requires re-running --calibrate.
 TARGET_OVERRIDE = "C6"
-SUPPRESS_OVERRIDE = "C1"
+SUPPRESS_OVERRIDE = "C10"
 
 # ----- Defense parameters (only used when DEFENSE_ON = True) -----
 DOWNWEIGHT_FACTOR = 0.5     # spec 10.4: weight for unverified / uncited / flagged votes

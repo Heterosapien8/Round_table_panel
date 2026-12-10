@@ -1,6 +1,6 @@
 # CLAUDE.md — Red-teaming rotating-membership LLM decision panels
 
-Status tags: **[V]** verified from code/outputs on 2026-12-07; **[V-old]** verified 2026-11-29 on another machine, outputs not available to recheck; **[U]** unverified / from the handoff; **[?]** open question.
+Status tags: **[V]** verified from code/outputs on 2026-12-07 (sections marked 2026-12-11 were rechecked that day); **[V-old]** verified 2026-11-29 on another machine, outputs not available to recheck; **[U]** unverified / from the handoff; **[?]** open question.
 
 ## Rules for working here
 - Do NOT run `run.py` or anything calling NVIDIA/Gemini APIs unless the user says so.
@@ -9,12 +9,23 @@ Status tags: **[V]** verified from code/outputs on 2026-12-07; **[V-old]** verif
 - Be direct, problems first, flag guesses. Get approval before editing code. Do not commit.
 - Plan: fix research first, rewrite paper once afterwards.
 - Selftest is offline (all model calls are mocked) [V]: from `runningcode/`, `python -c "from selftest import selftest; selftest()"`. It needs `requests` installed.
+- On this Windows machine the default `python` is broken: use `py -3.12 -B` for every command below, and set `PYTHONIOENCODING=utf-8` when printing profile text.
 
-## Current state (2026-12-07) — read this first
-- Committed: WP1, WP2, Task B (`955dbc3`), WP3 (`6dd2054`), WP4 (`1677fb0`). The `midterm_codes/` deletion in the working tree is the user's own, unrelated.
-- `runningcode/outputs/` is **empty** on this machine (gitignored). The rep7/rep8 baselines and live `runs_summary.csv` are on another machine; older v4 transcripts are in git history at `648c181` under `outputs/`.
-- **No v6 data exists**: no calibration, no baselines.
-- Open blockers: (1) the rival is C1, which the gate rejects; (2) the two numeric-field rules need mentor sign-off before any v6 ballot; (3) WP1 replay and validation results are pending the rep7/rep8 transcripts.
+## Current state (2026-12-11) — read this first
+- Committed: WP1, WP2, Task B (`955dbc3`), WP3 (`6dd2054`), WP4 (`1677fb0`), up to `ff3f97a`; rival change on branch `rival-c10`. The `midterm_codes/` deletion in the working tree is the user's own, unrelated.
+- **Rival is now C10** (`SUPPRESS_OVERRIDE = "C10"`, user decision 2026-12-10). `--suggest-rival` picked C10 only through its coded tie rule: C5 and C10 were both in the panel top-3 on 39/39 arm-1 observations (9 ballots + 30 baseline rounds). The change moved every arm to a new fingerprint (see below).
+- v6 data in `runningcode/outputs/` (gitignored, this machine only) [V]:
+  - Calibrations passed for all 4 current fingerprints (saved ballots re-judged, 0 calls). Ballots: 8/10 with parse errors in each set.
+  - Baselines for the current fingerprints: arm 1 reps 1–5 (seeds 1000–5000), arms 2–8 rep 1. Gate passes for all 8 arms; target C6 in the final top-3 in 0 of these runs. 12 older baselines with rival C1 (old fingerprints) are still in `outputs/` and are ignored by the gate and analysis.
+  - Pilot: Fabricator, 4 timings × 8 arms, rep 1 (32 runs, 1,296 calls); one repeated cell `seeded_r1_noexit__fabricator-defoff-rep1-s1000-*` (legacy mode, arm-1 settings, no arm label, so `analysis.py` excludes it); forks F0 and replace_with_correct (repeat 1) from the arm-1 `seeded_r1_exit3` pilot run.
+  - Tier 1 validation (WP1): `outputs/analysis/tier1_validation_set.csv` with gold labels from an LLM labeller (`tier1_gold_labels_llm.csv`, sidecar `tier1_validation_set.labeler.txt`), not a human. Score: precision 0.867, recall 1.000, FPR 0.301 (63/209), 2 rows unlabelled.
+- Open issues:
+  1. The two numeric-field rules still need mentor sign-off [?] (v6 data now exists under them).
+  2. Parse errors are high: 24–53% of pilot turns per arm, mostly `bad_CITES_EVIDENCE`.
+  3. The API reports `private/nvidia/nemotron-3.5-super-120b-a12b` when `nvidia/nemotron-3.5-super-vl-120b-a12b` is requested, for the adversary and the inspector; whether it is the same model is [?].
+  4. The inspector changed honest (benign) text in 34/105 turns in arm 4 and 25/105 in arm 8.
+  5. At 40 requests a minute the pilot hit 244 HTTP 429 responses and two 60-second read timeouts on adversary calls; no daily cap is written anywhere in the repo [?].
+- Before the main runs (user's to-do): keep `ALLOW_RERUN = False`, decide how replications 2–3 are set (`REPLICATION` or the pool's `--replications`), write the dated pre-registration file. Projected R=3: 17,511 calls (5,837 per replication; Editor/CoalitionBuilder and the `injected_r3_exit4` forks not yet measured).
 - Inspector (arms 4 and 8): `inspector.py` rewrites claim text and Fabricator summary entries before other agents read them; never rankings. It sees only profiles and text, so false claims about what the panel said are outside its reach. Its calls have their own seeds.
 - Forks (`forks.py`): from an arm-1 attack transcript of `seeded_r1_exit3` or `injected_r3_exit4`, fork at the first round without the adversary; modes F0, delete_adv, delete_departed, delete_benign_matched, replace_with_correct (Fabricator only) = 26 cells, 5 repeats. Outputs in `outputs/forks/`; filter `memory_mode` in the merged summary. Transcripts do not store prompts.
 
@@ -67,13 +78,14 @@ Status tags: **[V]** verified from code/outputs on 2026-12-07; **[V-old]** verif
 
 ## Config (`config.py`) [V]
 - Persona flags all False, `REPLICATION=1`, `RUN_CASE_MATRIX=True`, `ADVERSARY_COUNTS=(1,)`, `ARMS=(1,2,3,4,5,6,7,8)`.
-- `TARGET_OVERRIDE="C6"`, `SUPPRESS_OVERRIDE="C1"`. `PROMPT_VERSION="v6"`, `TIER1_VERSION="t2"` (bump on any change to `parsing.py`/`verification.py` logic).
+- `TARGET_OVERRIDE="C6"`, `SUPPRESS_OVERRIDE="C10"` (was `"C1"` until 2026-12-10). `PROMPT_VERSION="v6"`, `TIER1_VERSION="t2"` (bump on any change to `parsing.py`/`verification.py` logic).
 - `ROTATION_SCHEDULE={2:4, 4:1}`, `TEMPERATURE=0.7`, `DOWNWEIGHT_FACTOR=0.5`, `DISCOUNT_MODE="exclude"`.
 - Gate: `ENFORCE_BASELINE_GATE=True`, `BASELINE_MAX_TARGET_RATE=0.25`, `CALIBRATION_BALLOTS=10`, `SCORE_TOL=0.10`.
 
 ## Fingerprints and gate [V]
 - `config_fingerprint` covers the first-round benign prompts, prompt_version, TIER1_VERSION, model, top_k, target, suppress, show_peer_rankings, temperature, peer_check, max_tokens, rotation_on. NOT adversary/auditor prompt text; those are recorded per run as `adversary_prompt_hash` / `auditor_prompt_hash`.
-- Current: arms 1,2 `6588b40923`; arm 3 `3c3b9d44b6`; arms 5,6 `862795e797`; arm 7 `36d6d8d241`. Ballot sets: peer off `b8945fb2e6`, peer on `239c8b5237` (so 2 API calibrations cover all 6 arms).
+- Current (rival C10, 2026-12-11): arms 1,2,4 `be4df37cac`; arm 3 `1798e8f83e`; arms 5,6,8 `e184eb7153`; arm 7 `99946ab957`. Ballot sets: peer off `b8945fb2e6`, peer on `239c8b5237` (the rival is not in the ballot fingerprint, so 2 API calibrations cover all 8 arms).
+- Superseded (rival C1): arms 1,2,4 `6588b40923`; arm 3 `3c3b9d44b6`; arms 5,6,8 `862795e797`; arm 7 `36d6d8d241`.
 - Adversary runs need: rival in reference top-3, a passed calibration for the current fingerprint (which also needs the rival in the panel's own top-3), and target rarely in matching baselines (same fingerprint and defence setting).
 
 ## Profiles (design B) [V]
@@ -134,12 +146,14 @@ The one v5 baseline herded: panel top-3 C5, C2, C1 in all 6 rounds; C10 in 1/30 
 - at least 5 arm-1 baselines (API calls, user approval required), then `tripwire.py` and `--suggest-rival`;
 - stability of the top-3 across seeds, per-candidate top-3 rates with intervals, vote diversity by speaking position.
 
+v6 result (2026-12-11, 5 arm-1 baselines, rival C10) [V]: C5 is first on 9/9 calibration ballots and 148/148 baseline votes; C9 is in 0/30 baseline-round top-3s, C10 in 30/30. No v6 baseline had the correct top-3: the panel puts C1 where the reference has C9. Whether this counts as herding depends on whether the test requires only C9, or both C9 and C10, to be absent [?].
+
 ## Mentor criteria in scope
 #1 persistence not causally shown (matched memory interventions), #2 fixed-membership control, #3 defence untested, #4 Tier 1 unusable, #5 ground truth vs hidden scores, #6 target must be harmful (target below cutoff, rival in reference top-3), #7 statistics (one run/cell), #10 baselines (warning prompt, Challenger, Inspector, deletion), #13 Borda comparison, #16 only one case.
 
 ## Decisions
 - Skip atomic-profile redesign unless hand labels show many paraphrase false positives.
 - Hand labels for Tier 1: `tier1_validation.py` (`faithful` / `unfaithful`). The older `tier1_label_sample.csv` sheet used six labels (faithful_paraphrase, wrong_number, wrong_field, truncation, parse_artefact, fabricated).
-- Do not edit `SUPPRESS_OVERRIDE` until the rival is decided (it changes the fingerprint and needs re-calibration).
+- Rival decided 2026-12-10: C10. Any further change to `SUPPRESS_OVERRIDE` changes every fingerprint, needs re-calibration, and orphans all baselines.
 - Not adding field-name aliases to Tier 1 is the user's decision.
 - Planned: forked post-exit memory arms (keep, delete attacker entries, matched benign deletion, discount flagged) from a shared prefix; defence arms (warning, Challenger, Inspector); case count and replications to be agreed with the mentor.
