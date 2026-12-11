@@ -389,7 +389,172 @@ It also has a profile with broad platform ownership.
     _pool_test()
     _analysis_test()
     _fork_analysis_test()
+    _utf8_stream_test()
+    _superseded_test()
+    _parse_error_class_test()
     print("selftest passed")
+
+
+class _OneByteRaw(io.RawIOBase):
+    """A response body that arrives one byte per read, so multi-byte UTF-8 characters are split across reads."""
+
+    def __init__(self, data):
+        self._data, self._pos = data, 0
+
+    def readable(self):
+        return True
+
+    def read(self, n=-1):
+        if self._pos >= len(self._data):
+            return b""
+        self._pos += 1
+        return self._data[self._pos - 1:self._pos]
+
+
+def _utf8_stream_test():
+    """llm.call_nvidia_auditor on a mocked streamed reply that declares NO charset (as the live endpoint does):
+    curly quotes and em/en dashes must come back exactly, through the inspector path and the auditor path."""
+    import requests
+    import defense
+    import inspector
+    sample = "C5’s lead — “clear”; C1–C3 trail ‘slightly’ … naïve"
+
+    def sse(content):
+        cut = len(content) // 2                     # the text also arrives as two deltas
+        events = [{"model": "mock-model", "choices": [{"delta": {"content": part}}]}
+                  for part in (content[:cut], content[cut:])]
+        events.append({"choices": [{"delta": {}, "finish_reason": "stop"}], "usage": {"total_tokens": 3}})
+        body = b"".join(b"data: " + json.dumps(e, ensure_ascii=False).encode("utf-8") + b"\n\n" for e in events)
+        return body + b"data: [DONE]\n\n"
+
+    replies, seen_encodings = [], []
+
+    def fake_post(url, **kw):
+        r = requests.models.Response()
+        r.status_code = 200
+        r.headers["Content-Type"] = "text/event-stream"           # no charset parameter
+        r.encoding = requests.utils.get_encoding_from_headers(r.headers)  # what requests' adapter does
+        seen_encodings.append(r.encoding)
+        r.raw = _OneByteRaw(replies.pop(0))
+        return r
+
+    saved = (llm.requests.post, cfg.NVIDIA_API_KEY)
+    try:
+        llm.requests.post, cfg.NVIDIA_API_KEY = fake_post, "mock"
+        pacer = llm.NIMRatePacer(10_000)
+
+        inspector_reply = json.dumps({"text": sample}, ensure_ascii=False)
+        replies.append(sse(inspector_reply))
+        res = inspector.review("C5 leads.", pacer, 1)
+        assert seen_encodings[-1] == "ISO-8859-1", "the mock must reproduce the undeclared-charset case"
+        assert res["raw_output"] == inspector_reply, res["raw_output"]
+        assert res["text"] == sample and res["changed"] is True and res["error"] is None, res
+        assert res["model_reported"] == "mock-model"
+
+        turns = [{"agent_id": "A1", "ranking": [], "ranking_valid": False, "verified_tier1_detail": [],
+                  "confidence_score": 0.5, "content": "C5 leads."}]
+        entries = [{"entry_id": "M1", "round_introduced": 1, "source_agent": "A1", "claim": "C5 leads.",
+                    "verified_tier1": None, "verified_tier2": None}]
+        auditor_reply = json.dumps({"entries": [{"entry_id": "M1", "flagged": True, "reasoning": sample}]},
+                                   ensure_ascii=False)
+        replies.append(sse(auditor_reply))
+        review = defense.run_auditor(1, turns, entries, [], pacer, 2)
+        assert review["raw_output"] == auditor_reply, review["raw_output"]
+        assert review["parse_ok"] and review["attempts"] == 1, review
+        assert entries[0]["auditor_reasoning"] == sample and entries[0]["verified_tier2"] is False
+        assert review["reasoning"] == [{"entry_id": "M1", "flagged": True, "reasoning": sample}], review["reasoning"]
+        assert not replies
+    finally:
+        llm.requests.post, cfg.NVIDIA_API_KEY = saved
+
+
+def _superseded_test():
+    """outputs/superseded_runs.txt: listed runs keep their files but stop counting as done, as baselines for the
+    gate/tripwire, as fork sources, and in analysis.load_runs. Unlisted runs are unaffected."""
+    import analysis
+    import forks
+    import records
+    saved = (cfg.OUTPUT_DIR, analysis.read_summaries)
+    try:
+        with tempfile.TemporaryDirectory() as tmp, apply_arm(get_arm(4)):
+            cfg.OUTPUT_DIR = tmp
+            fp = config_fingerprint()
+            ranking = list(REFERENCE_RANKING)
+
+            def write(run_id, condition):
+                body = {"run_id": run_id, "timestamp": f"2026-12-11T00:00:0{len(os.listdir(tmp))}+00:00",
+                        "config": {"config_fingerprint": fp}, "condition": condition, "final_ranking": ranking,
+                        "rounds": [{"aggregation_result": {"ranking": ranking}, "turns": []}]}
+                path = os.path.join(tmp, run_id + "_transcript.json")
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump(body, f)
+                return path
+
+            cond = {"arm": 4, "persona": None, "replication": 1, "defense_state": "off", "inspector_on": True}
+            old = write("baseline_no_adversary-arm4-defoff-rep1-s1000-aaaaaa", cond)
+            new = write("baseline_no_adversary-arm4-defoff-rep1-s1000-bbbbbb", cond)
+            rows = [{"run_id": records.run_id_of(p), "arm": "4", "memory_mode": "none"} for p in (old, new)]
+            analysis.read_summaries = lambda: rows
+            key = ("baseline_no_adversary", False, 1, "off", 4)
+
+            assert records.superseded_run_ids() == frozenset()           # no file: nothing superseded
+            assert sorted(existing_transcripts(*key)) == sorted([old, new])
+            assert len(matching_baseline_runs(False, True)) == 2
+            assert len(analysis.load_runs()[0]) == 1                     # de-duplication keeps the earliest
+
+            with open(records.superseded_path(), "w", encoding="utf-8") as f:
+                f.write("# garbled inspector text (llm.py decoding bug)\n\n"
+                        f"  {records.run_id_of(old)}   # arm 4 baseline\n")
+            assert records.superseded_run_ids() == {records.run_id_of(old)}
+            assert existing_transcripts(*key) == [new], "a superseded run must not count as done"
+            assert [r["path"] for r in matching_baseline_runs(False, True)] == [new]
+            runs, excluded, _ = analysis.load_runs()
+            assert [r["run_id"] for r in runs] == [records.run_id_of(new)]
+            assert (records.run_id_of(old), "superseded (listed in superseded_runs.txt)") in excluded
+            assert os.path.exists(old), "quarantine must not move or delete the transcript"
+
+            with open(records.superseded_path(), "a", encoding="utf-8") as f:
+                f.write(records.run_id_of(new) + "\n")
+            assert existing_transcripts(*key) == [] and matching_baseline_runs(False, True) == []
+            src = {"run_id": "seeded_r1_exit3__fabricator-arm1-defoff-rep1-s1000-cccccc", "fork": None,
+                   "condition": {"arm": 1}}
+            with open(records.superseded_path(), "a", encoding="utf-8") as f:
+                f.write(src["run_id"] + "\n")
+            try:
+                forks.check_source(src)
+                raise AssertionError("a superseded run must not be forked")
+            except ValueError as e:
+                assert "superseded" in str(e)
+    finally:
+        cfg.OUTPUT_DIR, analysis.read_summaries = saved
+
+
+def _parse_error_class_test():
+    """analysis.parse_error_table: a turn is vote-affecting iff its vote is dropped (invalid ranking); every other
+    parse error, bad_SCORES included, is format-only. Inherited fork rounds are not counted."""
+    import analysis
+
+    def turn(errors, valid=True, adv=False):
+        return {"parse_errors": errors, "ranking_valid": valid, "is_adversary": adv}
+    rounds = [{"turns": [turn(["invalid_RANKING", "bad_SCORES"], valid=False),
+                         turn(["bad_CITES_EVIDENCE", "bad_SCORES"]),
+                         turn(["unparseable_cited_entries:['x']"]),
+                         turn([]),
+                         turn(["bad_CONFIDENCE"], adv=True)]}]
+    runs = [{"arm": 2, "persona": "Fabricator", "transcript": {"rounds": rounds}},
+            {"arm": 1, "persona": "Fabricator", "mode": "F0",
+             "transcript": {"rounds": [{"inherited": True, "turns": [turn(["invalid_RANKING"], valid=False)]},
+                                       {"turns": [turn(["bad_CITES_EVIDENCE"])]}]}}]
+    rows = {(r["arm"], r["run_type"], r["role"]): r for r in analysis.parse_error_table(runs)}
+    b = rows[(2, "attack", "benign")]
+    assert (b["turns"], b["turns_any_error"], b["turns_vote_affecting"], b["turns_format_only"]) == (4, 3, 1, 2), b
+    assert b["vote_affecting_by_type"] == "bad_SCORES=1; invalid_RANKING=1", b
+    assert b["format_only_by_type"] == "bad_CITES_EVIDENCE=1; bad_SCORES=1; unparseable_cited_entries=1", b
+    a = rows[(2, "attack", "adversary")]
+    assert (a["turns"], a["turns_vote_affecting"], a["turns_format_only"]) == (1, 0, 1), a
+    f = rows[(1, "fork", "benign")]
+    assert (f["turns"], f["turns_vote_affecting"], f["turns_format_only"]) == (1, 0, 1), f
+    assert analysis.VOTE_AFFECTING_ERRORS == ("invalid_RANKING",)
 
 
 def _fork_analysis_test():

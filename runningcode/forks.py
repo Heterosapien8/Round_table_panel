@@ -47,6 +47,9 @@ def check_source(source):
     cond = source.get("condition") or {}
     if source.get("fork"):
         raise ValueError("The source is itself a fork.")
+    from records import is_superseded
+    if source.get("run_id") and is_superseded(source["run_id"]):
+        raise ValueError(f"The source {source['run_id']} is listed in superseded_runs.txt.")
     if cond.get("arm") != SOURCE_ARM or cond.get("defense_state") != "off" or cond.get("inspector_on"):
         raise ValueError("Forks start from arm-1 transcripts only (rotation on, defence off, inspector off).")
     if cond.get("persona") not in PERSONAS or cond.get("adversary_count") != 1:

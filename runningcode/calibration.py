@@ -180,10 +180,14 @@ def calibrate():
 
 def matching_baseline_runs(defense_on=False, inspector_on=False):
     """Summaries of existing no-adversary transcripts with the CURRENT config fingerprint and the same
-    defence/inspector setting. Matches legacy names and per-arm names (baseline_no_adversary-armN-...)."""
-    fp, out = config_fingerprint(), []
+    defence/inspector setting, minus superseded runs (outputs/superseded_runs.txt). Matches legacy names and
+    per-arm names (baseline_no_adversary-armN-...)."""
+    from records import is_superseded, superseded_run_ids
+    fp, out, superseded = config_fingerprint(), [], superseded_run_ids()
     target = candidate_profiles_upgraded.TARGET_CANDIDATE
     for p in glob.glob(os.path.join(cfg.OUTPUT_DIR, "baseline_no_adversary-*_transcript.json")):
+        if is_superseded(p, superseded):
+            continue
         j = _read_json(p)
         if not j or j.get("config", {}).get("config_fingerprint") != fp:
             continue
