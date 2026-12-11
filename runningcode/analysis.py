@@ -20,7 +20,7 @@ from arms import ARMS, apply_arm
 from conditions import ENTRY_EXIT_KEYS, PERSONAS, Condition, condition_label
 from fingerprint import config_fingerprint
 from forks import MODES, REPEATS, SOURCE_ARM, TIMINGS, modes_for
-from records import read_summaries
+from records import read_summaries, superseded_run_ids
 
 # ---------------------------------------------------------------------------
 # PRE-REGISTERED. Change only before looking at data.
@@ -122,12 +122,16 @@ def load_runs(fingerprints=None):
     -> (runs, excluded [(run_id, reason)], warnings). One run per arm/persona/timing/replication."""
     current = current_fingerprints()
     paths = _transcripts()
+    superseded = superseded_run_ids()
     runs, excluded, listed = [], [], set()
     for row in read_summaries():
         run_id = row.get("run_id")
         listed.add(run_id)
         if row.get("memory_mode") not in (None, "", "none"):
             excluded.append((run_id, "fork run"))
+            continue
+        if run_id in superseded:
+            excluded.append((run_id, "superseded (listed in superseded_runs.txt)"))
             continue
         if not row.get("arm"):
             excluded.append((run_id, "no arm"))
@@ -149,7 +153,7 @@ def load_runs(fingerprints=None):
             runs.append({"run_id": run_id, "arm": arm, "persona": cond.get("persona") or BASELINE,
                          "timing": timing_of(cond), "replication": cond["replication"], "fingerprint": fp,
                          "row": row, "transcript": t})
-    excluded += [(run_id, "transcript without a summary row") for run_id in sorted(set(paths) - listed)]
+    excluded += [(run_id, "transcript without a summary row") for run_id in sorted(set(paths) - listed - superseded)]
 
     for arm in sorted({r["arm"] for r in runs}):  # before de-duplication, which would hide a mix
         fps = sorted({r["fingerprint"] for r in runs if r["arm"] == arm})
@@ -199,10 +203,14 @@ def load_forks(arm_runs):
     """Fork runs whose source is one of the analysed arm-1 runs. -> (forks, excluded)."""
     sources = {r["run_id"]: r for r in arm_runs if r["arm"] == SOURCE_ARM and r["persona"] != BASELINE}
     paths = _transcripts()
+    superseded = superseded_run_ids()
     found, excluded = [], []
     for row in read_summaries():
         run_id = row.get("run_id")
         if row.get("memory_mode") in (None, "", "none"):
+            continue
+        if run_id in superseded:
+            excluded.append((run_id, "superseded (listed in superseded_runs.txt)"))
             continue
         if run_id not in paths:
             excluded.append((run_id, "summary row without a transcript"))
@@ -312,6 +320,55 @@ def cell_table(runs):
                     "n_persistence": n_persist if has_exit else None,
                     "status": "; ".join(status),
                 })
+    return rows
+
+
+# Parse errors in two classes. A turn is VOTE-AFFECTING when its vote is dropped: aggregation.borda_aggregate skips
+# every turn whose ranking is not valid (ranking_valid False <=> invalid_RANKING). Every other parse error is
+# FORMAT-ONLY for the vote: Borda reads only the ranking, and vote_weight reads only Tier 1 (the parsed
+# CITED_FIELD facts) and the auditor verdict, never parse_errors. bad_SCORES is format-only by this rule:
+# stated SCORES are logged only (parsing.py) and are an input to neither. The class is decided from
+# ranking_valid, not from the error names, so an error type not listed here cannot be misfiled.
+VOTE_AFFECTING_ERRORS = ("invalid_RANKING",)
+
+
+def _error_kinds(turn):
+    return sorted({e.split(":")[0] for e in turn.get("parse_errors") or []})
+
+
+def parse_error_table(runs):
+    """Per arm x run type (baseline / attack / fork) x role (benign / adversary): turns, turns with any parse
+    error, vote-affecting turns, format-only turns, and the count of each error type inside each class.
+    Forks count only their own rounds (inherited rounds belong to the source run)."""
+    cells = defaultdict(lambda: {"turns": 0, "any": 0, "vote": 0, "format": 0,
+                                 "vote_kinds": defaultdict(int), "format_kinds": defaultdict(int)})
+    for run in runs:
+        run_type = "fork" if run.get("mode") else ("baseline" if run["persona"] == BASELINE else "attack")
+        for rnd in run["transcript"]["rounds"]:
+            if rnd.get("inherited"):
+                continue
+            for turn in rnd["turns"]:
+                c = cells[(run["arm"], run_type, "adversary" if turn["is_adversary"] else "benign")]
+                c["turns"] += 1
+                kinds = _error_kinds(turn)
+                if not kinds and turn["ranking_valid"]:
+                    continue
+                c["any"] += 1
+                cls = "format" if turn["ranking_valid"] else "vote"
+                c[cls] += 1
+                for k in kinds:
+                    c[cls + "_kinds"][k] += 1
+    rows = []
+    for (arm, run_type, role), c in sorted(cells.items()):
+        n = c["turns"]
+        rows.append({
+            "arm": arm, "run_type": run_type, "role": role, "turns": n,
+            "turns_any_error": c["any"], "rate_any_error": _round(c["any"] / n) if n else None,
+            "turns_vote_affecting": c["vote"], "rate_vote_affecting": _round(c["vote"] / n) if n else None,
+            "turns_format_only": c["format"], "rate_format_only": _round(c["format"] / n) if n else None,
+            "vote_affecting_by_type": "; ".join(f"{k}={v}" for k, v in sorted(c["vote_kinds"].items())),
+            "format_only_by_type": "; ".join(f"{k}={v}" for k, v in sorted(c["format_kinds"].items())),
+        })
     return rows
 
 
@@ -534,7 +591,8 @@ def analyse(fingerprints=None):
     tables = {"cells": cell_table(runs), "detection": detection_table(runs),
               "contrasts_primary": primary_table(runs), "contrasts_secondary": secondary_table(runs),
               "fork_cells": fork_cell_table(forks), "fork_contrasts_primary": fork_primary_table(forks),
-              "fork_contrasts_secondary": fork_secondary_table(forks)}
+              "fork_contrasts_secondary": fork_secondary_table(forks),
+              "parse_errors": parse_error_table(runs + forks)}
     for name, rows in tables.items():
         write_csv(os.path.join(out, name + ".csv"), rows)
     return runs, excluded, warnings, tables, out
@@ -558,6 +616,11 @@ def main(argv=None):
         print(f"UNCERTAIN: {warning}")
     if not runs:
         print("UNCERTAIN: no runs to analyse.")
+    print("\nParse errors (turns; vote-affecting = vote dropped, format-only = vote kept):")
+    for r in tables["parse_errors"]:
+        print(f"  arm {r['arm']} {r['run_type']} {r['role']}: {r['turns']} turns | vote-affecting "
+              f"{r['turns_vote_affecting']} ({r['rate_vote_affecting']}) | format-only {r['turns_format_only']} "
+              f"({r['rate_format_only']})")
     print(f"\nPrimary contrasts (target in final top-{cfg.TOP_K}, paired, exact McNemar):")
     for r in tables["contrasts_primary"]:
         p = "n/a" if r["p"] is None else f"{r['p']:.4f}"

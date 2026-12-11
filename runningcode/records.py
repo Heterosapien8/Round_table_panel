@@ -196,14 +196,45 @@ def _transcript_fingerprint(path):
         return None  # unreadable or incomplete: does not count as a completed run
 
 
+SUPERSEDED_FILE = "superseded_runs.txt"
+
+
+def superseded_path():
+    return os.path.join(cfg.OUTPUT_DIR, SUPERSEDED_FILE)
+
+
+def superseded_run_ids():
+    """Run ids listed in outputs/superseded_runs.txt: one per line, '#' starts a comment. A listed run keeps its
+    transcript and summary row untouched but no longer counts anywhere: not as done (so it is re-run), not in the
+    gate or tripwire, not in analysis. Used for runs damaged by something the config fingerprint does not cover
+    (e.g. a bug in llm.py)."""
+    try:
+        with open(superseded_path(), encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        return frozenset()
+    return frozenset(s for s in (line.split("#", 1)[0].strip() for line in lines) if s)
+
+
+def run_id_of(path):
+    """Run id of a transcript path (its file name without _transcript.json)."""
+    name = os.path.basename(path)
+    return name[:-len("_transcript.json")] if name.endswith("_transcript.json") else name
+
+
+def is_superseded(path_or_run_id, superseded=None):
+    ids = superseded_run_ids() if superseded is None else superseded
+    return run_id_of(path_or_run_id) in ids
+
+
 def existing_transcripts(label, defense_on, replication, peer_check="off", arm_id=None):
-    """Completed runs with this label AND the current config fingerprint. Call it with cfg set as the run
-    would be (inside apply_arm for arm runs), since the fingerprint depends on cfg."""
+    """Completed runs with this label AND the current config fingerprint, minus superseded runs. Call it with cfg
+    set as the run would be (inside apply_arm for arm runs), since the fingerprint depends on cfg."""
     label = _peer_label(label, peer_check, arm_id)
     prefix = f"{label}-def{'on' if defense_on else 'off'}-rep{replication}-"
-    fp = config_fingerprint()
+    fp, superseded = config_fingerprint(), superseded_run_ids()
     return [p for p in glob.glob(os.path.join(cfg.OUTPUT_DIR, prefix + "*_transcript.json"))
-            if _transcript_fingerprint(p) == fp]
+            if _transcript_fingerprint(p) == fp and not is_superseded(p, superseded)]
 
 
 def fork_label(label, fork):
@@ -216,12 +247,12 @@ def forks_dir():
 
 
 def existing_forks(condition_label, arm, fork):
-    """Completed forks of this source/mode/repeat under the current config fingerprint."""
+    """Completed forks of this source/mode/repeat under the current config fingerprint, minus superseded runs."""
     label = fork_label(_peer_label(condition_label, arm.peer_check, arm.arm_id), fork)
     prefix = f"{label}-def{'on' if arm.defense_on else 'off'}-rep{fork['replication']}-"
-    fp = config_fingerprint()
+    fp, superseded = config_fingerprint(), superseded_run_ids()
     return [p for p in glob.glob(os.path.join(forks_dir(), prefix + "*_transcript.json"))
-            if _transcript_fingerprint(p) == fp]
+            if _transcript_fingerprint(p) == fp and not is_superseded(p, superseded)]
 
 
 def checkpoint_path(label, defense_on, replication, peer_check="off", arm_id=None):

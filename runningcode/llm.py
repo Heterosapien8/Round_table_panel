@@ -110,6 +110,7 @@ def call_nvidia(system_prompt, user_prompt, pacer, seed, temperature,
             if resp.status_code != 200:
                 print(f"  [NVIDIA API Error {resp.status_code}]: {resp.text}")
                 resp.raise_for_status()
+            resp.encoding = "utf-8"  # same guard as the streamed path: never fall back to ISO-8859-1
             data = resp.json()
             usage = data.get("usage") or {}
             return {
@@ -171,14 +172,18 @@ def call_nvidia_auditor(system_prompt, user_prompt, pacer, seed):
                 timeout=cfg.AUDITOR_REQUEST_TIMEOUT_S, stream=True,
             )
             pacer.record()
+            # The stream is "text/event-stream" with no charset, so requests would decode it as ISO-8859-1 and
+            # turn every non-ASCII character (curly quotes, dashes) into mojibake. The body is UTF-8: read raw
+            # bytes and decode them ourselves. Splitting on b"\n" first is safe, since no UTF-8 multi-byte
+            # sequence contains that byte.
+            resp.encoding = "utf-8"
             status = resp.status_code
             if status == 200:
                 text_parts, usage, model, fingerprint, finish_reason = [], {}, None, None, None
-                for line in resp.iter_lines(decode_unicode=True):
-                    if not line:
+                for raw_line in resp.iter_lines():
+                    if not raw_line:
                         continue
-                    if isinstance(line, bytes):
-                        line = line.decode("utf-8", errors="replace")
+                    line = raw_line.decode("utf-8", errors="replace")
                     if not line.startswith("data:"):
                         continue
                     chunk_text = line[5:].strip()
