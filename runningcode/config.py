@@ -102,7 +102,7 @@ MAX_TOKENS_PER_TURN = 1600
 NVIDIA_RPM_LIMIT = int(os.environ.get("NVIDIA_RPM_LIMIT", "40"))
 PROMPT_VERSION = "v6"
 # Bump whenever the Tier 1 logic in parsing.py or verification.py changes; part of the config fingerprint.
-TIER1_VERSION = "t2"
+TIER1_VERSION = "t3"
 
 # Scripted turnover: seat index rotated out AFTER the given round.
 ROTATION_SCHEDULE = {

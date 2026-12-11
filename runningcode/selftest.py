@@ -1285,7 +1285,28 @@ def _design_b_test():
     assert status("C9", "referee_seniority_level", years) == "wrong_field"
     assert status("C9", "years_since_first_role", years + 1) == "mismatch"
     assert status("C9", "years_since_first_role", f"{years}.5") == "mismatch"
-    assert status("C9", "years_since_first_role", f"{years} of {level}") == "mismatch"
+    # Numeric fields: only the LEADING number is verified; what follows it is ignored (so "N of M" matches).
+    assert status("C9", "years_since_first_role", f"{years} of {level}") == "match"
+    for debris in (">", ";>", ".", f"={years}", " | C9.ref", f"; C10.reference_summary contains VP", "\r\n\r\n<CONFIDENCE>: 0.9",
+                   "</CONFIDENCE>: 0.95", " years"):
+        assert status("C9", "years_since_first_role", f"{years}{debris}") == "match", debris
+    # A wrong leading number still mismatches, with or without debris; "18" is not a prefix-match of "180".
+    for wrong in (f"{years + 1}", f"{years + 1}>", f"{years + 1};>", f"{years}0", f"{years}.5", f"{years + 1}={years}"):
+        assert status("C9", "years_since_first_role", wrong) == "mismatch", wrong
+    # A number that is not leading mismatches.
+    for nonleading in (f"see {years}", "C9.years_since_first_role", f"C9.years_since_first_role={years}",
+                       f"about {years}", "n/a"):
+        assert status("C9", "years_since_first_role", nonleading) == "mismatch", nonleading
+    # Another numeric field's value, with debris, is still wrong_field.
+    assert status("C9", "years_since_first_role", f"{level}>") == "wrong_field"
+    # Text fields are unchanged: debris after the claim is not ignored, a changed number or a truncated quote fails.
+    p1 = CANDIDATE_BY_ID["C1"]["structured_evidence"]["projects"]
+    assert status("C1", "projects", p1) == "match"
+    assert status("C1", "projects", p1 + " 12") == "mismatch"                    # an extra number is not ignored
+    assert status("C1", "projects", p1.replace("420ms", "430ms")) == "mismatch"
+    assert status("C1", "projects", " ".join(p1.split()[:8])) == "match"          # a verbatim truncated quote: unchanged (passes)
+    assert status("C1", "projects", " ".join(p1.split()[:8]) + " 77") == "mismatch"  # a truncation that gains a number fails
+    assert status("C1", "projects", f"{years}") == "mismatch"                     # a bare number is no text claim
     # The two WP1 gaps: dropped decimal point and swapped numbers.
     assert status("C1", "projects", "reduced p99 API latency from 1.8s to 420ms") == "match"
     assert status("C1", "projects", "reduced p99 API latency from 18s to 420ms") == "mismatch"

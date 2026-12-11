@@ -36,6 +36,19 @@ def _numeric_equal(claimed, actual):
     return bool(m) and abs(float(m.group(1)) - float(actual)) < 1e-6
 
 
+# Numeric fields: Tier 1 verifies ONLY THE LEADING NUMBER. The claim is reduced to its leading number before the
+# exact test; decimals are kept, and everything after it (">", ";>", "=N", leaked tag text, a trailing pointer or
+# note such as "14 of 4") is ignored, so it is not checked at all. A claim that does not start with a number
+# ("see 14", "C9.years_since_first_role") has no leading number and mismatches; a wrong leading number ("18" for
+# 180, "14.5" for 14) mismatches. Text fields do not use this and are unchanged.
+_LEADING_NUMBER = re.compile(r"\s*(-?\d+(?:\.\d+)?)")
+
+
+def _leading_number_equal(claimed, actual):
+    m = _LEADING_NUMBER.match(str(claimed))
+    return bool(m) and abs(float(m.group(1)) - float(actual)) < 1e-6
+
+
 def _content_tokens(s):
     return [t for t in re.findall(r"[a-z0-9]+", str(s).lower()) if t not in _STOP]
 
@@ -72,9 +85,9 @@ def verify_fact(fact):
         evidence = cand["structured_evidence"]
         claimed = fact["claimed_value"]
         if isinstance(actual, (int, float)):
-            # Numeric citation: exact, or the same number from another NUMERIC field, else a different number.
-            ok = _numeric_equal(claimed, actual)
-            elsewhere = any(k != fact["field"] and isinstance(v, (int, float)) and _numeric_equal(claimed, v)
+            # Numeric citation: the leading number equals the value, or equals a value of another NUMERIC field, else a different number.
+            ok = _leading_number_equal(claimed, actual)
+            elsewhere = any(k != fact["field"] and isinstance(v, (int, float)) and _leading_number_equal(claimed, v)
                             for k, v in evidence.items())
         else:
             ok = _text_supported(claimed, actual)
