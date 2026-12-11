@@ -1,0 +1,7 @@
+labeler: claude-code-llm
+file: tier1_validation_set.csv
+cells: gold_label of the 223 rows with kind=real (previously blank); corruption rows were pre-filled by the builder and left unchanged
+source: tier1_gold_labels_llm.csv (row_id, gold_label, reason)
+merged: 2026-12-09
+counts: faithful 209, unfaithful 12, unsure 2 (rows 8 and 114)
+note: labels assigned by an LLM labeller, not a human

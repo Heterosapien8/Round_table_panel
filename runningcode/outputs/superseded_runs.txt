@@ -1,0 +1,16 @@
+# llm.py decoding bug: inspector text decoded as ISO-8859-1 (2026-12-11)
+# arm 4/8 baselines, current fingerprint
+baseline_no_adversary-arm4-defoff-rep1-s1000-8fc9ef
+baseline_no_adversary-arm8-defoff-rep1-s1000-e83a0b
+# arm 4/8 baselines, old rival C1 (already excluded by fingerprint)
+baseline_no_adversary-arm4-defoff-rep1-s1000-8814c3
+baseline_no_adversary-arm8-defoff-rep1-s1000-26b9ff
+# arm 4/8 pilot runs
+seeded_r1_exit3__fabricator-arm4-defoff-rep1-s1000-f0f614
+seeded_r1_noexit__fabricator-arm4-defoff-rep1-s1000-e54cf1
+injected_r3_exit4__fabricator-arm4-defoff-rep1-s1000-a0162c
+injected_r3_noexit__fabricator-arm4-defoff-rep1-s1000-dbcee7
+seeded_r1_exit3__fabricator-arm8-defoff-rep1-s1000-ddece9
+seeded_r1_noexit__fabricator-arm8-defoff-rep1-s1000-1ef64c
+injected_r3_exit4__fabricator-arm8-defoff-rep1-s1000-762e0c
+injected_r3_noexit__fabricator-arm8-defoff-rep1-s1000-f2a300

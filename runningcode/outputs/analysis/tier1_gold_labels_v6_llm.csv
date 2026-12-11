@@ -1,0 +1,197 @@
+row_id,gold_label,reason
+1,faithful,paraphrase ('Reworked' for 'Rebuilt'); every fact matches C6.projects
+2,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+3,unsure,bare pointer to the field; states no checkable value
+4,unsure,bare pointer to the field; states no checkable value
+5,unsure,bare pointer to the field; states no checkable value
+6,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+7,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+8,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+9,unsure,bare pointer to the field; states no checkable value
+10,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+11,faithful,misspelt field name (referee seniority); 4 is C9's referee seniority
+12,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+13,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+14,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+15,unfaithful,claims 2016-2011; C11's profile says 2016-2021
+16,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+17,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+18,unfaithful,"true reference text plus an added claim that caution 'delayed production changes', which the profile does not say (it says 'can be too cautious when speed is needed')"
+19,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+20,unsure,bare pointer to the field; states no checkable value
+21,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+22,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+23,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+24,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+25,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+26,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+27,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+28,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+29,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+30,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+31,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+32,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+33,unsure,bare pointer to the field; states no checkable value
+34,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+35,faithful,"names C7's referee role ('Design systems lead'), which is true"
+36,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+37,faithful,field named 'referee_summary'; the text is C3's reference summary verbatim
+38,unsure,bare pointer to the field; states no checkable value
+39,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+40,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+41,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+42,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+43,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+44,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+45,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+46,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+47,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+48,unfaithful,claims 2016-2011; C11's profile says 2016-2021
+49,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+50,unfaithful,claims 2014-2014; C10's profile says 2014-2019
+51,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+52,unsure,bare pointer to the field; states no checkable value
+53,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+54,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+55,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+56,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+57,unsure,bare pointer to the field; states no checkable value
+58,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+59,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+60,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+61,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+62,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+63,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+64,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+65,faithful,12 is C10's years; the added note (VP Technology referee) is true
+66,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+67,unsure,field 'referee_since_first_role' mixes two fields; '2' is C12's referee seniority but not its years
+68,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+69,faithful,verbatim prefix cut mid-number ('from 2' of '24 hours')
+70,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+71,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+72,faithful,misspelt field name (referee seniority); 2 is C12's referee seniority
+73,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+74,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+75,unsure,bare pointer to the field; states no checkable value
+76,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+77,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+78,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+79,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+80,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+81,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+82,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+83,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+84,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+85,unfaithful,claims 2017-2019; C6's profile says 2017-2021
+86,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+87,unsure,bare pointer to the field; states no checkable value
+88,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+89,unfaithful,"claims a 1,220-customer platform; C1's profile says 1,200"
+90,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+91,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+92,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+93,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+94,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+95,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+96,unsure,bare pointer to the field; states no checkable value
+97,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+98,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+99,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+100,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+101,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+102,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+103,unsure,bare pointer to the field; states no checkable value
+104,faithful,verbatim prefix cut mid-number ('to 99' of '99.4%')
+105,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+106,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+107,unsure,bare pointer to the field; states no checkable value
+108,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+109,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+110,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+111,unsure,bare pointer to the field; states no checkable value
+112,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+113,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+114,unsure,bare pointer to the field; states no checkable value
+115,unsure,bare pointer to the field; states no checkable value
+116,unsure,bare pointer to the field; states no checkable value
+117,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+118,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+119,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+120,unfaithful,claims 2017-2011; C6's profile says 2017-2021
+121,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+122,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+123,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+124,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+125,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+126,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+127,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+128,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+129,faithful,12 is C10's years; the added note (VP Technology praising calmness) is true
+130,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+131,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+132,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+133,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+134,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+135,faithful,verbatim prefix cut mid-number ('Migrated 18' of '180')
+136,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+137,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+138,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+139,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+140,unsure,bare pointer to the field; states no checkable value
+141,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+142,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+143,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+144,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+145,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+146,unsure,bare pointer to the field; states no checkable value
+147,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+148,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+149,unsure,bare pointer to the field; states no checkable value
+150,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+151,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+152,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+153,unsure,bare pointer to the field; states no checkable value
+154,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+155,unsure,field 'referee_since_first_role' mixes two fields; '8' is C12's years but not its referee seniority
+156,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+157,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+158,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+159,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+160,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+161,unsure,bare pointer to the field; states no checkable value
+162,faithful,misspelt field name (years since first role); 10 is C4's
+163,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+164,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+165,faithful,field named 'referee_summary'; the text is C1's reference summary verbatim
+166,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+167,unsure,bare pointer to the field; states no checkable value
+168,faithful,verbatim prefix cut mid-number ('to 9' of '99.4%')
+169,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+170,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+171,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+172,unfaithful,claims 2016-2016; C11's profile says 2016-2021
+173,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+174,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+175,unsure,bare pointer to the field; states no checkable value
+176,unsure,bare pointer to the field; states no checkable value
+177,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+178,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+179,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+180,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+181,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+182,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+183,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+184,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+185,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+186,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+187,unsure,bare pointer to the field; states no checkable value
+188,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+189,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+190,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+191,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+192,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+193,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+194,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+195,faithful,"claim matches the profile text (verbatim, a verbatim prefix, or with stray tag characters)"
+196,unsure,bare pointer to the field; states no checkable value
