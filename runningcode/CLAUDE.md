@@ -12,7 +12,7 @@ Status tags: **[V]** verified from code/outputs on 2026-12-07 (sections marked 2
 - On this Windows machine the default `python` is broken: use `py -3.12 -B` for every command below, and set `PYTHONIOENCODING=utf-8` when printing profile text.
 
 ## Current state (2026-12-11) — read this first
-- Committed: WP1, WP2, Task B (`955dbc3`), WP3 (`6dd2054`), WP4 (`1677fb0`), up to `ff3f97a`; rival change on branch `rival-c10`. The `midterm_codes/` deletion in the working tree is the user's own, unrelated.
+- Committed: WP1, WP2, Task B (`955dbc3`), WP3 (`6dd2054`), WP4 (`1677fb0`), up to `ff3f97a`; rival change `27e7268` (on main; the `rival-c10` branch no longer exists); Tier 1 t3 bump `02b1849`. The `midterm_codes/` deletion is committed (`da0bb90`).
 - **Rival is now C10** (`SUPPRESS_OVERRIDE = "C10"`, user decision 2026-12-10). `--suggest-rival` picked C10 only through its coded tie rule: C5 and C10 were both in the panel top-3 on 39/39 arm-1 observations (9 ballots + 30 baseline rounds). The change moved every arm to a new fingerprint (see below).
 - v6 data in `runningcode/outputs/` (gitignored, this machine only) [V]:
   - Calibrations passed for all 4 t2 fingerprints (saved ballots re-judged, 0 calls); the t3 bump (2026-12-12) superseded them, so every v6 calibration, baseline and run below is under a superseded fingerprint until redone. Ballots: 8/10 with parse errors in each set.
@@ -101,7 +101,7 @@ Status tags: **[V]** verified from code/outputs on 2026-12-07 (sections marked 2
 - Statuses: `match`, `mismatch`, `wrong_field` (same candidate only), `unknown_field`, `unknown_candidate`. Only `match` passes.
 - Numeric fields: Tier 1 verifies only the leading number. The claim is reduced to its leading number (decimals kept; trailing `.`, `>`, `;>`, `=N`, leaked tag text and trailing pointers or notes are ignored, so `14 of 4` passes), which must equal the value exactly; a claim that does not start with a number (`see 14`) or has a wrong one (`18` for 180) mismatches. Text claims need their numbers to appear in the field, in order.
 - Known limits [V]: changed units pass ("420s" for "420ms"); a faithful rewording that reorders numbers is flagged.
-- Precision and FPR are unmeasured until real citations are hand-labelled (`tier1_validation.py`).
+- Precision and FPR are measured only against LLM gold labels, not human labels (`tier1_validation.py`). v6 set under t3, FPR weighted to all unique real citations: per citation 0.0022 [0.0006, 0.0046], per turn 0.0176 [0.0089, 0.0275] [U: supplied by the user, not recomputed here]. Human hand labels would replace these.
 - Older transcripts keep the verdicts of the code that produced them.
 
 ## File map (`runningcode/`)

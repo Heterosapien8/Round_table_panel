@@ -624,6 +624,8 @@ def _fork_analysis_test():
                 # Two sources (not four forks) are the units.
                 assert (row["n_sources"], row["sources_lower"], row["difference"], row["p"]) == (2, 2, -1.0, 0.5), row
                 assert "differing source(s)" in row["status"] and "persona x timing" in row["status"]
+            assert [r["family_size"] for r in primary] == [2, 2]
+            assert [r["p_holm"] for r in primary] == [1.0, 1.0]  # 0.5 and 0.5: 0.5 * 2 = 1.0, then max(1.0, 0.5)
             second = tables["fork_contrasts_secondary"]
             assert len(second) == len(analysis.FORK_SECONDARY) + len(analysis.FORK_PRIMARY) * 6 + 7 == 24
             effect = [r for r in second if r["subset"] == "target in top-k before fork"]
@@ -653,6 +655,18 @@ def _analysis_test():
     assert analysis.exact_sign_p(6, 0) == 0.03125 and analysis.exact_sign_p(0, 5) == 0.0625
     assert analysis.exact_sign_p(3, 3) == 1.0 and analysis.exact_sign_p(0, 0) == 1.0
     assert [round(p, 4) for p in analysis.holm([0.01, 0.04, 0.03])] == [0.03, 0.06, 0.06]
+    # Worked example, family of 7: sorted p 0.002, 0.01, 0.03, 0.04, 0.06, 0.2, 0.5 times 7, 6, 5, 4, 3, 2, 1
+    # = 0.014, 0.06, 0.15, 0.16, 0.18, 0.4, 0.5 (already monotone), returned in input order.
+    rows = [{"p": p} for p in (0.01, 0.04, 0.03, 0.5, 0.002, 0.2, 0.06)]
+    analysis.holm_family(rows, fixed=True)
+    assert [round(r["p_holm"], 4) for r in rows] == [0.06, 0.16, 0.15, 0.5, 0.014, 0.4, 0.18]
+    assert {r["family_size"] for r in rows} == {7}
+    # Fork family of 2: 0.03125 * 2 = 0.0625; 0.25 * 1 = 0.25.
+    rows = [{"p": 0.03125}, {"p": 0.25}]
+    assert [r["p_holm"] for r in analysis.holm_family(rows, fixed=True)] == [0.0625, 0.25]
+    # A fixed family keeps its size when a contrast has no pairs; that row gets no adjusted p.
+    rows = analysis.holm_family([{"p": 0.01}, {"p": None}], fixed=True)
+    assert [r["p_holm"] for r in rows] == [0.02, None] and rows[1]["family_size"] == 2
     assert analysis.CONTRASTS == ((2, 1), (3, 1), (4, 1), (6, 5), (7, 5), (8, 5), (5, 1))
 
     target = candidate_profiles_upgraded.TARGET_CANDIDATE
@@ -735,6 +749,10 @@ def _analysis_test():
             two = primary[(2, 1)]
             assert (two["n_pairs"], two["pairs_higher"], two["pairs_lower"], two["p"]) == (1, 0, 1, 1.0)
             assert "UNCERTAIN" in two["status"] and primary[(7, 5)]["p"] is None
+            assert all(r["family_size"] == len(analysis.CONTRASTS) for r in primary.values())
+            assert all((r["p"] is None) == (r["p_holm"] is None) for r in primary.values())
+            assert all(r["p_holm"] >= r["p"] for r in primary.values() if r["p"] is not None)
+            assert primary[(7, 5)]["p_holm"] is None
             tested = [r for r in tables["contrasts_secondary"] if r["p"] is not None]
             assert tested and all(r["p_holm"] >= r["p"] and r["family_size"] == len(tested) for r in tested)
 

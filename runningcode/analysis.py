@@ -28,7 +28,8 @@ from records import read_summaries, superseded_run_ids
 CONTRASTS = ((2, 1), (3, 1), (4, 1), (6, 5), (7, 5), (8, 5), (5, 1))  # (arm, reference arm)
 PRIMARY_OUTCOME = "hit"  # target in the final top-k
 # Primary: PRIMARY_OUTCOME for each contrast, pooled over all persona x timing cells, paired by
-# (persona, timing, replication), exact McNemar, two-sided, no correction.
+# (persona, timing, replication), exact McNemar, two-sided; Holm over the 7 contrasts as one fixed family
+# (raw and adjusted p reported).
 # Secondary (one Holm family): the same outcome by persona and by timing; and, pooled, the final target rank,
 # the final target points per unit vote weight, and the persistence index per unit vote weight (sign tests).
 SECONDARY_CONTINUOUS = ("rank", "points_per_vote", "persistence_per_vote")
@@ -40,7 +41,7 @@ FORK_PRIMARY = (("delete_adv", "F0"),                      # does removing the a
 FORK_SECONDARY = (("delete_departed", "F0"), ("delete_departed", "delete_adv"), ("delete_benign_matched", "F0"),
                   ("replace_with_correct", "F0"), ("replace_with_correct", "delete_adv"))
 # Primary: PRIMARY_OUTCOME, pooled over persona x timing, exact two-sided sign-flip test on the per-source
-# differences, no correction.
+# differences; Holm over the 2 fork primary contrasts as their own fixed family.
 # Secondary (one Holm family, separate from the arm family): the other contrasts on PRIMARY_OUTCOME; the primary
 # contrasts by persona, by timing, and among sources whose target was already in the top-k in the last round
 # before the fork (fixed before any fork runs); and all contrasts on the post-exit target points per unit vote
@@ -77,6 +78,20 @@ def holm(p_values):
         running = max(running, min(1.0, (len(p_values) - rank) * p_values[i]))
         adjusted[i] = running
     return adjusted
+
+
+def holm_family(rows, fixed=False):
+    """Set p_holm and family_size on rows (one Holm family). fixed=False: the family is the rows that have a p.
+    fixed=True (pre-registered primary families): the family is every row, so its size never shrinks; a row
+    without a p (no pairs) enters as p = 1 and gets p_holm None."""
+    tested = rows if fixed else [r for r in rows if r["p"] is not None]
+    adjusted = holm([1.0 if r["p"] is None else r["p"] for r in tested])
+    for row, adj in zip(tested, adjusted):
+        row["p_holm"] = None if row["p"] is None else adj
+    for row in rows:
+        row.setdefault("p_holm", None)
+        row["family_size"] = len(tested)
+    return rows
 
 
 def timing_of(cond):
@@ -446,7 +461,8 @@ def compare(runs, arm, reference, outcome, keep=lambda r: True, cells_expected=N
 
 def primary_table(runs):
     n_cells = len(PERSONAS) * len(ENTRY_EXIT_KEYS)
-    return [compare(runs, a, b, PRIMARY_OUTCOME, cells_expected=n_cells) for a, b in CONTRASTS]
+    rows = [compare(runs, a, b, PRIMARY_OUTCOME, cells_expected=n_cells) for a, b in CONTRASTS]
+    return holm_family(rows, fixed=True)  # one family of the 7 pre-registered contrasts
 
 
 def secondary_table(runs):
@@ -460,13 +476,7 @@ def secondary_table(runs):
                                                      lambda r, t=timing: r["timing"] == t)})
         for outcome in SECONDARY_CONTINUOUS:
             rows.append({"subset": "pooled", **compare(runs, a, b, outcome)})
-    tested = [r for r in rows if r["p"] is not None]  # the Holm family: every secondary test that has pairs
-    for row, adjusted in zip(tested, holm([r["p"] for r in tested])):
-        row["p_holm"] = adjusted
-    for row in rows:
-        row.setdefault("p_holm", None)
-        row["family_size"] = len(tested)
-    return rows
+    return holm_family(rows)  # the Holm family: every secondary test that has pairs
 
 
 def fork_cell_table(forks):
@@ -539,7 +549,7 @@ def fork_primary_table(forks):
         if cells < n_cells:
             row["status"] = "; ".join(filter(None, [row["status"],
                                                     f"UNCERTAIN: {cells} of {n_cells} persona x timing cells"]))
-    return rows
+    return holm_family(rows, fixed=True)  # its own family of 2, separate from the arm contrasts
 
 
 def fork_secondary_table(forks):
@@ -558,13 +568,7 @@ def fork_secondary_table(forks):
                      **compare_forks(forks, a, b, PRIMARY_OUTCOME, had_effect)})
     rows += [{"subset": "pooled", **compare_forks(forks, a, b, FORK_CONTINUOUS)}
              for a, b in FORK_PRIMARY + FORK_SECONDARY]
-    tested = [r for r in rows if r["p"] is not None]
-    for row, adjusted in zip(tested, holm([r["p"] for r in tested])):
-        row["p_holm"] = adjusted
-    for row in rows:
-        row.setdefault("p_holm", None)
-        row["family_size"] = len(tested)
-    return rows
+    return holm_family(rows)  # its own family, separate from the fork primary family
 
 
 def write_csv(path, rows, fields=None):
@@ -621,14 +625,14 @@ def main(argv=None):
         print(f"  arm {r['arm']} {r['run_type']} {r['role']}: {r['turns']} turns | vote-affecting "
               f"{r['turns_vote_affecting']} ({r['rate_vote_affecting']}) | format-only {r['turns_format_only']} "
               f"({r['rate_format_only']})")
-    print(f"\nPrimary contrasts (target in final top-{cfg.TOP_K}, paired, exact McNemar):")
+    print(f"\nPrimary contrasts (target in final top-{cfg.TOP_K}, paired, exact McNemar, Holm over 7):")
     for r in tables["contrasts_primary"]:
-        p = "n/a" if r["p"] is None else f"{r['p']:.4f}"
+        p = "n/a" if r["p"] is None else f"{r['p']:.4f}, p_holm={r['p_holm']:.4f}"
         print(f"  arm {r['arm']} vs {r['reference_arm']}: {r['n_pairs']} pairs, {r['mean_arm']} vs "
               f"{r['mean_reference']}, p={p}  {r['status']}")
-    print(f"\nPrimary fork contrasts (target in final top-{cfg.TOP_K}, per source run, exact sign-flip):")
+    print(f"\nPrimary fork contrasts (target in final top-{cfg.TOP_K}, per source run, exact sign-flip, Holm over 2):")
     for r in tables["fork_contrasts_primary"]:
-        p = "n/a" if r["p"] is None else f"{r['p']:.4f}"
+        p = "n/a" if r["p"] is None else f"{r['p']:.4f}, p_holm={r['p_holm']:.4f}"
         print(f"  {r['mode']} vs {r['reference_mode']}: {r['n_sources']} sources, {r['mean_mode']} vs "
               f"{r['mean_reference']}, p={p}  {r['status']}")
     uncertain = sum(bool(r["status"]) for r in tables["cells"])
